@@ -80,6 +80,8 @@ void GpuBackend::shutdown() {
     SDL_ReleaseGPUSampler(device, sampler);
     SDL_ReleaseGPUBuffer(device, vertices);
     SDL_ReleaseGPUBuffer(device, indices);
+    SDL_ReleaseGPUBuffer(device, customVertices);
+    SDL_ReleaseGPUBuffer(device, customIndices);
     SDL_ReleaseGPUBuffer(device, instances);
     SDL_ReleaseWindowFromGPUDevice(device, window);
     SDL_DestroyGPUDevice(device);
@@ -113,30 +115,45 @@ bool GpuBackend::upload(SDL_GPUCommandBuffer* commands, SDL_GPUBuffer* buffer, c
     return mapped != nullptr;
 }
 
+bool GpuBackend::createMeshBuffers(const Mesh& mesh, SDL_GPUBuffer*& newVertices, SDL_GPUBuffer*& newIndices) {
+    SDL_GPUBufferCreateInfo info{};
+    info.usage = SDL_GPU_BUFFERUSAGE_VERTEX;
+    info.size = uint32_t(mesh.vertices.size() * sizeof(Vertex));
+    newVertices = SDL_CreateGPUBuffer(device, &info);
+    const uint32_t vertexBytes = info.size;
+    info.usage = SDL_GPU_BUFFERUSAGE_INDEX;
+    info.size = uint32_t(mesh.indices.size() * sizeof(uint32_t));
+    newIndices = SDL_CreateGPUBuffer(device, &info);
+    SDL_GPUCommandBuffer* commands = newVertices && newIndices ? SDL_AcquireGPUCommandBuffer(device) : nullptr;
+    if (!commands) return false;
+    const bool ok = upload(commands, newVertices, mesh.vertices.data(), vertexBytes, false) &&
+                    upload(commands, newIndices, mesh.indices.data(), info.size, false);
+    return SDL_SubmitGPUCommandBuffer(commands) && ok;
+}
+
 bool GpuBackend::createMeshes() {
     Mesh all;
-    for (int i = 0; i < int(MeshKind::Count); ++i) {
+    for (int i = 0; i < int(MeshKind::Custom); ++i) {
         const Mesh mesh = makeMesh(MeshKind(i));
         meshes[i] = {uint32_t(mesh.indices.size()), uint32_t(all.indices.size()),
                      int32_t(all.vertices.size())};
         all.vertices.insert(all.vertices.end(), mesh.vertices.begin(), mesh.vertices.end());
         all.indices.insert(all.indices.end(), mesh.indices.begin(), mesh.indices.end());
     }
-    SDL_GPUBufferCreateInfo info{};
-    info.usage = SDL_GPU_BUFFERUSAGE_VERTEX;
-    info.size = uint32_t(all.vertices.size() * sizeof(Vertex));
-    vertices = SDL_CreateGPUBuffer(device, &info);
-    const uint32_t vertexBytes = info.size;
-    info.usage = SDL_GPU_BUFFERUSAGE_INDEX;
-    info.size = uint32_t(all.indices.size() * sizeof(uint32_t));
-    indices = SDL_CreateGPUBuffer(device, &info);
-    if (!vertices || !indices) return false;
+    return createMeshBuffers(all, vertices, indices);
+}
 
-    SDL_GPUCommandBuffer* commands = SDL_AcquireGPUCommandBuffer(device);
-    if (!commands) return false;
-    const bool ok = upload(commands, vertices, all.vertices.data(), vertexBytes, false) &&
-                    upload(commands, indices, all.indices.data(), info.size, false);
-    return SDL_SubmitGPUCommandBuffer(commands) && ok;
+bool GpuBackend::setMesh(const Mesh& mesh) {
+    SDL_GPUBuffer *newVertices = nullptr, *newIndices = nullptr;
+    const bool ok = mesh.indices.empty() || createMeshBuffers(mesh, newVertices, newIndices);
+    if (ok) {
+        std::swap(customVertices, newVertices);
+        std::swap(customIndices, newIndices);
+        meshes[int(MeshKind::Custom)] = {uint32_t(mesh.indices.size()), 0, 0};
+    }
+    SDL_ReleaseGPUBuffer(device, newVertices); // now the old ones, or the failed ones
+    SDL_ReleaseGPUBuffer(device, newIndices);
+    return ok;
 }
 
 bool GpuBackend::setTexture(SDL_Surface* image) {
@@ -295,39 +312,76 @@ bool GpuBackend::setShader(const CompileResult& shader, std::string& error) {
     release(active);
     active = next;
     threadsX = std::max(1u, shader.threads[0]);
+    fields = shader.fields;
+    paramsSize = shader.paramsSize;
     return true;
 }
 
-void GpuBackend::renderScene(SDL_GPUCommandBuffer* commands, const ShaderParams& input,
-                             const SceneOptions& options) {
-    ShaderParams params = input;
-    for (int i = 0; i < 3; ++i) {
-        const float c = params.baseColor[i];
-        params.baseColor[i] = c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
+bool isBuiltinParam(const std::string& name) {
+    for (const char* builtin : {"_ViewProjection", "_BaseColor", "_Time", "_Scale", "_InstanceSpread", "_ExtrudeAmount", "_InstanceCount"})
+        if (name == builtin) return true;
+    return false;
+}
+
+float srgbToLinear(float c) { return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f); }
+
+std::vector<uint8_t> GpuBackend::packParams(const ShaderParams& params, uint32_t instanceCount) const {
+    std::vector<uint8_t> block(std::max(16u, (paramsSize + 15) / 16 * 16));
+    for (const ShaderField& field : fields) {
+        if (field.type == ShaderField::Matrix) {
+            std::memcpy(block.data() + field.offset, params.viewProjection, sizeof params.viewProjection);
+            continue;
+        }
+        std::array<float, 4> value{};
+        if (field.name == "_BaseColor") std::copy_n(params.baseColor, 4, value.begin());
+        else if (field.name == "_Time") value[0] = params.time;
+        else if (field.name == "_Scale") value[0] = params.scale;
+        else if (field.name == "_InstanceSpread") value[0] = params.instanceSpread;
+        else if (field.name == "_ExtrudeAmount") value[0] = params.extrudeAmount;
+        else if (field.name == "_InstanceCount") value[0] = float(instanceCount);
+        else value = params.value(field);
+        if (field.color || field.name == "_BaseColor")
+            for (size_t i = 0; i < 3; ++i) value[i] = srgbToLinear(value[i]);
+        for (int i = 0; i < field.components; ++i) {
+            uint32_t bits = 0;
+            // Clamped first: converting an out-of-range float to an integer is undefined.
+            const double number = double(value[size_t(i)]);
+            if (field.type == ShaderField::Float) bits = std::bit_cast<uint32_t>(value[size_t(i)]);
+            if (field.type == ShaderField::Int) bits = uint32_t(int32_t(std::clamp(number, -2147483648.0, 2147483647.0)));
+            if (field.type == ShaderField::Uint) bits = uint32_t(std::clamp(number, 0.0, 4294967295.0));
+            if (field.type == ShaderField::Bool) bits = number != 0;
+            std::memcpy(block.data() + field.offset + size_t(i) * 4, &bits, field.componentSize); // little endian
+        }
     }
-    params.instanceCount = std::clamp(params.instanceCount, 1u, kMaxInstances);
+    return block;
+}
+
+void GpuBackend::renderScene(SDL_GPUCommandBuffer* commands, const ShaderParams& params,
+                             const SceneOptions& options) {
+    const uint32_t count = std::clamp(params.instanceCount, 1u, kMaxInstances);
+    const std::vector<uint8_t> uniforms = packParams(params, count);
 
     if (options.runCompute && active.compute) {
-        SDL_PushGPUComputeUniformData(commands, 0, &params, sizeof params);
+        SDL_PushGPUComputeUniformData(commands, 0, uniforms.data(), uint32_t(uniforms.size()));
         SDL_GPUStorageBufferReadWriteBinding binding{};
         binding.buffer = instances;
         binding.cycle = true;
         SDL_GPUComputePass* pass = SDL_BeginGPUComputePass(commands, nullptr, 0, &binding, 1);
         SDL_BindGPUComputePipeline(pass, active.compute);
-        SDL_DispatchGPUCompute(pass, (params.instanceCount + threadsX - 1) / threadsX, 1, 1);
+        SDL_DispatchGPUCompute(pass, (count + threadsX - 1) / threadsX, 1, 1);
         SDL_EndGPUComputePass(pass);
         gridCount = 0;
-    } else if (gridCount != params.instanceCount || gridSpread != params.instanceSpread ||
+    } else if (gridCount != count || gridSpread != params.instanceSpread ||
                gridExtrude != params.extrudeAmount) {
-        std::vector<Instance> grid(params.instanceCount);
-        const uint32_t side = uint32_t(std::ceil(std::sqrt(double(params.instanceCount))));
+        std::vector<Instance> grid(count);
+        const uint32_t side = uint32_t(std::ceil(std::sqrt(double(count))));
         const float center = 0.5f * float(side - 1);
-        for (uint32_t i = 0; i < params.instanceCount; ++i)
+        for (uint32_t i = 0; i < count; ++i)
             grid[i] = {{(float(i % side) - center) * params.instanceSpread, 0,
                         (float(i / side) - center) * params.instanceSpread, 1},
                        {1, 1, 1, params.extrudeAmount}};
         if (upload(commands, instances, grid.data(), uint32_t(grid.size() * sizeof(Instance)), true)) {
-            gridCount = params.instanceCount;
+            gridCount = count;
             gridSpread = params.instanceSpread;
             gridExtrude = params.extrudeAmount;
         }
@@ -349,18 +403,20 @@ void GpuBackend::renderScene(SDL_GPUCommandBuffer* commands, const ShaderParams&
     depthTarget.cycle = true;
     SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(commands, &color, 1, &depthTarget);
     if (active.fill) {
-        SDL_PushGPUVertexUniformData(commands, 0, &params, sizeof params);
-        SDL_PushGPUFragmentUniformData(commands, 0, &params, sizeof params);
+        SDL_PushGPUVertexUniformData(commands, 0, uniforms.data(), uint32_t(uniforms.size()));
+        SDL_PushGPUFragmentUniformData(commands, 0, uniforms.data(), uint32_t(uniforms.size()));
         SDL_BindGPUGraphicsPipeline(
             pass, options.wireframe && active.wireframe ? active.wireframe : active.fill);
-        const SDL_GPUBufferBinding vertexBinding{vertices, 0}, indexBinding{indices, 0};
+        const bool custom = options.mesh == MeshKind::Custom && meshes[int(MeshKind::Custom)].indexCount > 0;
+        const MeshRange& mesh = meshes[int(custom || options.mesh != MeshKind::Custom ? options.mesh : MeshKind::Cube)];
+        const SDL_GPUBufferBinding vertexBinding{custom ? customVertices : vertices, 0};
+        const SDL_GPUBufferBinding indexBinding{custom ? customIndices : indices, 0};
         SDL_BindGPUVertexBuffers(pass, 0, &vertexBinding, 1);
         SDL_BindGPUIndexBuffer(pass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_32BIT);
         SDL_BindGPUVertexStorageBuffers(pass, 0, &instances, 1);
         const SDL_GPUTextureSamplerBinding textureBinding{mainTexture, sampler};
         SDL_BindGPUFragmentSamplers(pass, 0, &textureBinding, 1);
-        const MeshRange& mesh = meshes[int(options.mesh)];
-        SDL_DrawGPUIndexedPrimitives(pass, mesh.indexCount, params.instanceCount, mesh.firstIndex,
+        SDL_DrawGPUIndexedPrimitives(pass, mesh.indexCount, count, mesh.firstIndex,
                                      mesh.vertexOffset, 0);
     }
     SDL_EndGPURenderPass(pass);

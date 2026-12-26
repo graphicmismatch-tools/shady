@@ -29,9 +29,10 @@ run past the end, so check `id.x < _InstanceCount` before writing.
 Nothing else is bound. On Vulkan, using another resource is reported as a compile error. Resource
 names are yours to change; the bindings are not. So copy the declarations as they are.
 
-## Params layout
+## Params
 
-The order and types must match, because the bytes are written by the app:
+Shady fills these members, matched by name. The order does not matter, and you can leave out any you do
+not use:
 
 ```slang
 float4x4 _ViewProjection; // use as mul(_ViewProjection, float4(world, 1.0))
@@ -43,7 +44,22 @@ float _ExtrudeAmount;
 uint _InstanceCount;
 ```
 
-You can leave out fields from the end, but not from the middle.
+## Your own parameters
+
+Every other member of `Params` becomes a control. The types can be `float`, `float2`, `float3`, `float4`,
+`int`, `uint` and `bool`. Other types compile, but stay zero and give a warning.
+
+A `// @param` comment on the same line is optional and sets, in this order:
+
+| Part | Example | Meaning |
+|------|---------|---------|
+| Default | `0.5`, `1, 0.5, 0`, `true` | One number fills every component. Without it: 0 |
+| `range(low, high)` | `range(0, 1)` | Shows a slider |
+| `color` | `color` | Shows a color picker, for `float3` and `float4`. Picked as sRGB, linear in the shader |
+
+The parameters are globals. Use them by name anywhere, also in the portable section: the exports declare
+them for each engine. If you rename one, it starts again from its default. All of `Params` together can
+be at most 4096 bytes.
 
 ## Instance layout
 

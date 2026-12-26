@@ -4,20 +4,34 @@
 
 #include <SDL3/SDL.h>
 
+#include <array>
+#include <map>
 #include <string>
+#include <vector>
 
-// Mirrors `cbuffer Params` in the shader (matrix is column-major).
+// Values for `cbuffer Params`, matched to its members by name.
 struct ShaderParams {
-    float viewProjection[16] = {};
+    float viewProjection[16] = {}; // column-major
     float baseColor[4] = {1, 1, 1, 1}; // sRGB as picked; renderScene converts to linear
     float time = 0;
     float scale = 1;
     float instanceSpread = 1.5f;
     float extrudeAmount = 0.15f;
     uint32_t instanceCount = 1000;
-    uint32_t padding[3] = {};
+
+    // Members of Params that the user added, and the values changed from their defaults.
+    // Colors are sRGB as picked, like baseColor.
+    std::vector<ShaderField> fields;
+    std::map<std::string, std::array<float, 4>> custom;
+
+    std::array<float, 4> value(const ShaderField& field) const {
+        const auto found = custom.find(field.name);
+        return found == custom.end() ? field.initial : found->second;
+    }
 };
-static_assert(sizeof(ShaderParams) == 112);
+
+bool isBuiltinParam(const std::string& name);
+float srgbToLinear(float value);
 
 struct SceneOptions {
     MeshKind mesh = MeshKind::Cube;
@@ -37,6 +51,8 @@ public:
     // previous shader keeps rendering and `error` says why.
     bool setShader(const CompileResult& shader, std::string& error);
 
+    // Replaces MeshKind::Custom. An empty mesh clears it, and a cube is drawn instead.
+    bool setMesh(const Mesh& mesh);
     bool resizeViewport(uint32_t width, uint32_t height);
     // Uploads `_MainTex` with mipmaps, treated as sRGB; nullptr resets it to white.
     bool setTexture(SDL_Surface* image);
@@ -64,16 +80,22 @@ private:
 
     void release(Pipelines& pipelines);
     bool createMeshes();
+    bool createMeshBuffers(const Mesh& mesh, SDL_GPUBuffer*& vertices, SDL_GPUBuffer*& indices);
+    std::vector<uint8_t> packParams(const ShaderParams& params, uint32_t instanceCount) const;
     bool upload(SDL_GPUCommandBuffer* commands, SDL_GPUBuffer* buffer, const void* data,
                 uint32_t size, bool cycle);
 
     SDL_Window* window = nullptr;
     Pipelines active;
     uint32_t threadsX = 64;
+    std::vector<ShaderField> fields;
+    uint32_t paramsSize = 0;
     SDL_GPUTexture* depth = nullptr;
     SDL_GPUTextureFormat depthFormat = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
     SDL_GPUBuffer* vertices = nullptr;
     SDL_GPUBuffer* indices = nullptr;
+    SDL_GPUBuffer* customVertices = nullptr;
+    SDL_GPUBuffer* customIndices = nullptr;
     SDL_GPUBuffer* instances = nullptr;
     SDL_GPUTexture* mainTexture = nullptr;
     SDL_GPUSampler* sampler = nullptr;

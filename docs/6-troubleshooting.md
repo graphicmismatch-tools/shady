@@ -15,6 +15,24 @@ to download the tested version, or point the `SLANGC` environment variable at yo
 | `explicit binding overlap` | Two resources share a slot |
 | `failed to load downstream compiler 'dxc'` | Windows with D3D12: put `dxcompiler.dll` and `dxil.dll` next to `slangc.exe` |
 
+## A parameter does not appear
+
+Compile first (`Ctrl+R`). It has to be a member of `Params`, with one of
+[the supported types](2-shader-contract.md#your-own-parameters); the log warns about others.
+
+## A mesh does not load
+
+The log says why. Common reasons:
+
+- glTF with Draco or meshopt compression is not supported. Turn compression off when exporting.
+- A `.gltf` file often needs a `.bin` file next to it. Copy both, or export a `.glb`.
+- The file has only curves, points or lights. Convert them to a mesh first.
+
+## A project opens without its mesh or texture
+
+The files were moved or renamed. Paths are stored relative to the `.shady` file, so move the whole
+folder together, or load the files again and save.
+
 ## The viewport is empty
 
 - Turn *Compute pass* off. If a white grid appears, the compute stage writes bad positions.

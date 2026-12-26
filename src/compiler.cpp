@@ -1,12 +1,17 @@
 #include "compiler.hpp"
 
+#include "json.hpp"
+
 #include <SDL3/SDL.h>
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <regex>
 
 namespace fs = std::filesystem;
@@ -104,6 +109,7 @@ bool compileStage(const StageInfo& stage, const fs::path& input, const fs::path&
         metal ? "-DSHADY_INSTANCES_IN=t1" : "-DSHADY_INSTANCES_IN=t0",
         metal ? "-DSHADY_INSTANCES_OUT=u1" : "-DSHADY_INSTANCES_OUT=u0",
         "-o", utf8(outputPath)};
+    if (&stage == &kVertex) args.insert(args.end(), {"-reflection-json", utf8(input.parent_path() / "params.json")});
     if (format == SDL_GPU_SHADERFORMAT_DXIL) args.insert(args.end(), {"-profile", "sm_6_0"});
     if (format == SDL_GPU_SHADERFORMAT_SPIRV) args.insert(args.end(), {"-profile", "spirv_1_3"});
 
@@ -131,6 +137,101 @@ bool compileStage(const StageInfo& stage, const fs::path& input, const fs::path&
     }
     if (metal) result.code.push_back(0);
     result.entryPoint = format == SDL_GPU_SHADERFORMAT_SPIRV ? "main" : stage.entry;
+    return true;
+}
+
+// `float _Name; // @param 0.5 range(0, 1)` -> {"_Name", " 0.5 range(0, 1)"}
+std::map<std::string, std::string> findParamHints(const std::string& source) {
+    std::map<std::string, std::string> hints;
+    for (size_t begin = 0; begin < source.size();) {
+        const size_t end = std::min(source.find('\n', begin), source.size());
+        const std::string line = source.substr(begin, end - begin);
+        begin = end + 1;
+        const size_t comment = line.find("//"), tag = line.find("@param");
+        const size_t last = line.find_last_of(';', comment);
+        if (comment == std::string::npos || tag == std::string::npos || tag < comment || last == std::string::npos) continue;
+        auto isWord = [&](size_t i) { return SDL_isalnum(static_cast<unsigned char>(line[i])) || line[i] == '_'; };
+        size_t stop = last;
+        while (stop > 0 && SDL_isspace(static_cast<unsigned char>(line[stop - 1]))) --stop;
+        size_t start = stop;
+        while (start > 0 && isWord(start - 1)) --start;
+        hints.emplace(line.substr(start, stop - start), line.substr(tag + 6));
+    }
+    return hints;
+}
+
+// Reads up to `count` numbers separated by commas or spaces; returns how many there were.
+int readNumbers(const char* p, float* out, int count) {
+    int found = 0;
+    while (found < count) {
+        while (*p == ' ' || *p == '\t' || *p == ',') ++p;
+        char* after = nullptr;
+        const float value = std::strtof(p, &after);
+        if (after == p || !std::isfinite(value)) break;
+        out[found++] = value;
+        p = after;
+    }
+    return found;
+}
+
+void applyHint(ShaderField& field, const std::string& hint) {
+    if (readNumbers(hint.c_str(), field.initial.data(), 4) == 1) // one number fills every component
+        for (int i = 1; i < field.components; ++i) field.initial[size_t(i)] = field.initial[0];
+    if (hint.find("true") != std::string::npos) field.initial[0] = 1;
+    float range[2];
+    const size_t at = hint.find("range(");
+    if (at != std::string::npos && readNumbers(hint.c_str() + at + 6, range, 2) == 2 && range[0] < range[1]) {
+        field.min = range[0];
+        field.max = range[1];
+    }
+    field.color = field.type == ShaderField::Float && field.components >= 3 && hint.find("color") != std::string::npos;
+    if (field.color && field.components == 3) field.initial[3] = 1; // engines store an alpha anyway
+}
+
+// Offsets differ between Vulkan, D3D12 and Metal, so they come from slangc's reflection.
+bool readParams(const std::string& reflection, const std::string& source, CompileResult& result) {
+    Json root;
+    if (!parseJson(reflection, root)) {
+        result.log += "error: cannot read slangc's reflection output\n";
+        return false;
+    }
+    const auto hints = findParamHints(source);
+    for (const Json& parameter : root["parameters"].items) {
+        if (parameter["type"]["kind"].text != "constantBuffer") continue;
+        const Json& layout = parameter["type"]["elementVarLayout"];
+        const double size = layout["binding"]["size"].number;
+        if (size > 4096) { // SDL_GPU binds no more than this
+            result.log += "error: " + parameter["name"].text + " is larger than 4096 bytes\n";
+            return false;
+        }
+        result.paramsSize = uint32_t(size);
+        for (const Json& member : layout["type"]["fields"].items) {
+            const Json& type = member["type"];
+            const bool vector = type["kind"].text == "vector";
+            const std::string& scalar = (vector ? type["elementType"] : type)["scalarType"].text;
+            const uint32_t bytes = uint32_t(member["binding"]["size"].number);
+            ShaderField field;
+            field.name = member["name"].text;
+            field.offset = uint32_t(member["binding"]["offset"].number);
+            field.components = vector ? int(type["elementCount"].number) : 1;
+            bool known = true;
+            if (field.name == "_ViewProjection" && type["kind"].text == "matrix" && bytes == 64) field.type = ShaderField::Matrix;
+            else if (scalar == "float32") field.type = ShaderField::Float;
+            else if (scalar == "int32" && !vector) field.type = ShaderField::Int;
+            else if (scalar == "uint32" && !vector) field.type = ShaderField::Uint;
+            else if (scalar == "bool" && !vector) field.type = ShaderField::Bool, field.componentSize = std::min(bytes, 4u);
+            else known = false;
+            if (!known || field.components < 1 || field.components > 4 || field.offset + bytes > result.paramsSize) {
+                result.log += "warning: " + field.name + " stays zero: parameters can be float, float2, float3, float4, int, uint or bool\n";
+                continue;
+            }
+            if (const auto hint = hints.find(field.name); hint != hints.end()) applyHint(field, hint->second);
+            result.fields.push_back(std::move(field));
+        }
+        break;
+    }
+    if (std::none_of(result.fields.begin(), result.fields.end(), [](const auto& f) { return f.type == ShaderField::Matrix; }))
+        result.log += "warning: Params has no 'float4x4 _ViewProjection', so the camera has no effect\n";
     return true;
 }
 
@@ -213,6 +314,10 @@ CompileResult compileShader(const std::string& source, const fs::path& file,
     };
     result.ok = compile(kVertex, result.vertex) && compile(kFragment, result.fragment) &&
                 (!result.hasCompute || compile(kCompute, result.compute));
+    if (result.ok) {
+        std::ifstream reflection(dir / "params.json", std::ios::binary);
+        result.ok = readParams({std::istreambuf_iterator<char>(reflection), {}}, source, result);
+    }
 
     replaceAll(result.log, utf8(input), utf8(file));
     fs::remove_all(dir, ec);

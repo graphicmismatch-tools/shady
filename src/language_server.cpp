@@ -1,6 +1,7 @@
 #include "language_server.hpp"
 
 #include "compiler.hpp"
+#include "json.hpp"
 
 #include <algorithm>
 #include <cstdlib>
@@ -12,139 +13,14 @@ namespace fs = std::filesystem;
 
 namespace {
 
-// Just enough JSON to read LSP messages.
-struct Json {
-    enum Type { Null, Bool, Number, String, Array, Object } type = Null;
-    double number = 0; // also 0/1 for Bool
-    std::string text;
-    std::vector<Json> items;        // array elements or object values
-    std::vector<std::string> names; // object keys, parallel to items
-
-    const Json& operator[](const char* name) const {
-        static const Json null;
-        for (size_t i = 0; i < names.size(); ++i)
-            if (names[i] == name) return items[i];
-        return null;
-    }
-};
-
-class JsonReader {
-public:
-    explicit JsonReader(const std::string& text) : p(text.c_str()), end(p + text.size()) {}
-
-    bool read(Json& out, int depth = 0) {
-        skipSpace();
-        if (p == end || depth > 64) return false;
-        if (*p == '"') {
-            out.type = Json::String;
-            return readString(out.text);
-        }
-        if (*p == '{' || *p == '[') {
-            const bool object = *p == '{';
-            const char close = object ? '}' : ']';
-            out.type = object ? Json::Object : Json::Array;
-            ++p;
-            skipSpace();
-            if (p < end && *p == close) return ++p, true;
-            while (true) {
-                if (object) {
-                    skipSpace();
-                    if (p == end || *p != '"' || !readString(out.names.emplace_back())) return false;
-                    skipSpace();
-                    if (p == end || *p++ != ':') return false;
-                }
-                if (!read(out.items.emplace_back(), depth + 1)) return false;
-                skipSpace();
-                if (p == end) return false;
-                if (*p == close) return ++p, true;
-                if (*p++ != ',') return false;
-            }
-        }
-        if (literal("null")) return true;
-        if (literal("true")) return out.type = Json::Bool, out.number = 1, true;
-        if (literal("false")) return out.type = Json::Bool, true;
-        char* after = nullptr; // the source is a null-terminated std::string
-        out.type = Json::Number;
-        out.number = std::strtod(p, &after);
-        if (after == p) return false;
-        p = after;
-        return true;
-    }
-
-private:
-    void skipSpace() {
-        while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) ++p;
-    }
-    bool literal(const char* word) {
-        const size_t length = SDL_strlen(word);
-        if (size_t(end - p) < length || SDL_strncmp(p, word, length) != 0) return false;
-        p += length;
-        return true;
-    }
-    bool readHex(Uint32& out) {
-        if (end - p < 4) return false;
-        out = 0;
-        for (int i = 0; i < 4; ++i, ++p) {
-            if (!SDL_isxdigit(*p)) return false;
-            out = out * 16 + Uint32(*p <= '9' ? *p - '0' : (*p | 32) - 'a' + 10);
-        }
-        return true;
-    }
-    bool readString(std::string& out) {
-        for (++p; p < end && *p != '"';) {
-            if (*p != '\\') {
-                out += *p++;
-                continue;
-            }
-            if (++p == end) return false;
-            const char c = *p++;
-            if (c == 'u') {
-                Uint32 code, low;
-                if (!readHex(code)) return false;
-                if (code >= 0xD800 && code < 0xDC00 && end - p >= 6 && p[0] == '\\' && p[1] == 'u') {
-                    p += 2;
-                    if (!readHex(low)) return false;
-                    code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00);
-                }
-                char utf8[5] = {};
-                SDL_UCS4ToUTF8(code, utf8);
-                out += utf8;
-            } else {
-                out += c == 'n' ? '\n' : c == 't' ? '\t' : c == 'r' ? '\r' : c == 'b' ? '\b' : c == 'f' ? '\f' : c;
-            }
-        }
-        if (p == end) return false;
-        ++p;
-        return true;
-    }
-
-    const char* p;
-    const char* end;
-};
-
-std::string quote(const std::string& text) {
-    std::string out = "\"";
-    for (const char c : text) {
-        if (c == '"' || c == '\\') {
-            out += '\\';
-            out += c;
-        } else if (c == '\n' || c == '\t' || c == '\r') {
-            out += c == '\n' ? "\\n" : c == '\t' ? "\\t" : "\\r";
-        } else if (static_cast<unsigned char>(c) < 0x20) {
-            char escaped[8];
-            SDL_snprintf(escaped, sizeof escaped, "\\u%04x", c);
-            out += escaped;
-        } else {
-            out += c;
-        }
-    }
-    return out + "\"";
-}
-
 std::string utf8(const fs::path& path) {
     auto text = path.generic_u8string();
     return {text.begin(), text.end()};
 }
+
+bool isContinuation(char c) { return (c & 0xC0) == 0x80; }
+
+} // namespace
 
 std::string fileUri(const fs::path& path) {
     std::string out = "file://";
@@ -161,10 +37,6 @@ std::string fileUri(const fs::path& path) {
     }
     return out;
 }
-
-bool isContinuation(char c) { return (c & 0xC0) == 0x80; }
-
-} // namespace
 
 void LanguageServer::start() {
     if (process || startsLeft == 0) return;
@@ -242,7 +114,7 @@ void LanguageServer::setDocument(const fs::path& file, const std::string& text, 
     if (!process) return;
     const std::string newUri = fileUri(file);
     if (opened && newUri != uri) {
-        send("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didClose\",\"params\":{\"textDocument\":{\"uri\":" + quote(uri) + "}}}");
+        send("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didClose\",\"params\":{\"textDocument\":{\"uri\":" + jsonQuote(uri) + "}}}");
         opened = false;
     }
     if (computeStage != compute) {
@@ -256,8 +128,8 @@ void LanguageServer::setDocument(const fs::path& file, const std::string& text, 
         uri = newUri;
         document = text;
         opened = true;
-        send("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{\"textDocument\":{\"uri\":" + quote(uri) +
-             ",\"languageId\":\"slang\",\"version\":" + std::to_string(++version) + ",\"text\":" + quote(text) + "}}}");
+        send("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{\"textDocument\":{\"uri\":" + jsonQuote(uri) +
+             ",\"languageId\":\"slang\",\"version\":" + std::to_string(++version) + ",\"text\":" + jsonQuote(text) + "}}}");
         return;
     }
     if (text == document) return;
@@ -270,9 +142,9 @@ void LanguageServer::setDocument(const fs::path& file, const std::string& text, 
     while (tail < shorter - head && text[text.size() - 1 - tail] == document[document.size() - 1 - tail]) ++tail;
     while (tail > 0 && isContinuation(document[document.size() - tail])) --tail;
     const std::string range = "{\"start\":" + position(head) + ",\"end\":" + position(document.size() - tail) + "}";
-    send("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didChange\",\"params\":{\"textDocument\":{\"uri\":" + quote(uri) +
+    send("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didChange\",\"params\":{\"textDocument\":{\"uri\":" + jsonQuote(uri) +
          ",\"version\":" + std::to_string(++version) + "},\"contentChanges\":[{\"range\":" + range +
-         ",\"text\":" + quote(text.substr(head, text.size() - head - tail)) + "}]}}");
+         ",\"text\":" + jsonQuote(text.substr(head, text.size() - head - tail)) + "}]}}");
     document = text;
 }
 
@@ -280,7 +152,7 @@ void LanguageServer::complete(size_t offset) {
     completionsReady = false;
     completions.clear();
     if (opened)
-        completionId = request("textDocument/completion", "{\"textDocument\":{\"uri\":" + quote(uri) + "},\"position\":" +
+        completionId = request("textDocument/completion", "{\"textDocument\":{\"uri\":" + jsonQuote(uri) + "},\"position\":" +
                                                               position(offset) + ",\"context\":{\"triggerKind\":1}}");
 }
 
@@ -288,19 +160,19 @@ void LanguageServer::describe(const Completion& item) {
     description.clear();
     describeId = 0;
     if (opened && !item.data.empty())
-        describeId = request("completionItem/resolve", "{\"label\":" + quote(item.label) + ",\"kind\":" +
-                                                           std::to_string(item.kind) + ",\"data\":" + quote(item.data) + "}");
+        describeId = request("completionItem/resolve", "{\"label\":" + jsonQuote(item.label) + ",\"kind\":" +
+                                                           std::to_string(item.kind) + ",\"data\":" + jsonQuote(item.data) + "}");
 }
 
 void LanguageServer::findSignatures(size_t offset) {
     if (opened)
         signatureId = request("textDocument/signatureHelp",
-                              "{\"textDocument\":{\"uri\":" + quote(uri) + "},\"position\":" + position(offset) + "}");
+                              "{\"textDocument\":{\"uri\":" + jsonQuote(uri) + "},\"position\":" + position(offset) + "}");
 }
 
 void LanguageServer::handle(const std::string& body) {
     Json message;
-    if (!JsonReader(body).read(message)) return;
+    if (!parseJson(body, message)) return;
     const Json& id = message["id"];
     const std::string& method = message["method"].text;
 
@@ -318,7 +190,7 @@ void LanguageServer::handle(const std::string& body) {
                               "\"SHADY_PARAMS_SET=" + std::to_string(space) + "\",\"SHADY_PARAMS_SPACE=space" +
                               std::to_string(space) + "\",\"SHADY_INSTANCES_IN=t0\",\"SHADY_INSTANCES_OUT=u0\"]";
                 else if (section == "slang.additionalSearchPaths")
-                    result += "[" + quote(utf8(resourcePath("shaders"))) + "]";
+                    result += "[" + jsonQuote(utf8(resourcePath("shaders"))) + "]";
                 else
                     result += "null";
             }

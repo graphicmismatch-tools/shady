@@ -1,11 +1,11 @@
 # Exporting
 
-The **Export** menu writes templates to `out/<shader_name>/`, under the folder Shady was started
-from. The log prints the full path. Exporting again overwrites those files, so copy them into your
+The **Export** menu writes templates to `out/<shader_name>/` in the project folder. If only a shader is
+open, `out` is created in the folder Shady was started from. The log prints the full path. Exporting again overwrites those files, so copy them into your
 project before you change them.
 
-Current control values become the defaults in the exported files. The texture is not copied; assign
-your own in the engine.
+Current control values become the defaults in the exported files. The texture and a custom mesh are not
+copied; assign them in the engine.
 
 ## The portable section
 
@@ -30,12 +30,21 @@ Unity and Unreal read the section as HLSL, Godot reads it as GLSL. These rules k
 | `float x = 1;` | `float x = 1.0;` |
 | `mul(m, v)`, matrices | Vector math, `dot`, `cross` |
 | `static const` globals | Local variables |
-| Textures, buffers, `_Time` | The function parameters |
+| Textures, buffers, `_Time` | The function parameters, or [your own parameters](2-shader-contract.md#your-own-parameters) |
+| `_Count == 7` when `_Count` is a `uint` | `_Count == 7u` |
 | Generics, interfaces, `let`, `var` | Plain functions and structs |
 | `fmod`, `atan2`, `ddx`, `ddy`, `rsqrt` | `x - y * floor(x / y)`, or avoid |
 | `half`, `int2`, `uint3`, `bool2` | `float`, `float2`, `float3`, `float4`, `int`, `uint` |
 
 `lerp`, `frac` and `saturate` are fine: the Godot templates define them.
+
+## Your own parameters
+
+| Engine | They become |
+|--------|-------------|
+| Unity | Material properties, also passed to the compute shader |
+| Godot | Shader uniforms and `param_...` inspector values on the script |
+| Unreal | `In...` parameters of the compute shader. In material and Niagara nodes, assign them first; see the exported README |
 
 ## Unity URP
 

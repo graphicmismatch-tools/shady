@@ -17,6 +17,8 @@ struct Signature {
     std::vector<std::pair<int, int>> parameters; // byte ranges in label
 };
 
+std::string fileUri(const std::filesystem::path& path); // escaped file:// address
+
 // Client for slangd, the language server shipped next to slangc. It speaks LSP over
 // pipes; everything is non-blocking and driven by poll() once per frame.
 class LanguageServer {

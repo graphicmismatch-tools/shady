@@ -1,6 +1,7 @@
 #pragma once
 #include <SDL3/SDL_gpu.h>
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -11,6 +12,19 @@ struct StageCode {
     std::string entryPoint;
 };
 
+// One member of `cbuffer Params`, at the offset slangc chose for the current backend.
+struct ShaderField {
+    enum Type { Float, Int, Uint, Bool, Matrix } type = Float;
+    std::string name;
+    int components = 1; // more than 1 only for Float
+    uint32_t offset = 0;
+    uint32_t componentSize = 4; // a Metal bool is 1 byte
+    // From the `// @param` comment on the same line.
+    std::array<float, 4> initial{};
+    float min = 0, max = 0; // equal: no range
+    bool color = false;
+};
+
 struct CompileResult {
     bool ok = false;
     std::string log;
@@ -18,6 +32,8 @@ struct CompileResult {
     StageCode vertex, fragment, compute;
     bool hasCompute = false;
     uint32_t threads[3] = {64, 1, 1};
+    std::vector<ShaderField> fields; // all of Params, built-in members included
+    uint32_t paramsSize = 0;
 };
 
 // `name` next to the executable (packaged builds), otherwise in the source tree.

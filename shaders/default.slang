@@ -2,7 +2,8 @@
 //
 // Everything between the @portable markers is copied verbatim into the Unity,
 // Unreal and Godot exports, so keep it to the HLSL/GLSL common subset:
-//   - no resources, globals, semantics, casts like (float3)0, or mul()
+//   - no resources, semantics, casts like (float3)0, or mul()
+//   - the only globals you can use are the parameters you add to Params
 //   - write float literals as 1.0 and splats as float3(x, x, x)
 //   - keep the struct and the three function signatures unchanged
 
@@ -44,7 +45,7 @@ float4 ShadeFragment(float3 normal, float2 uv, float3 albedo, float time)
 {
     float3 lightDirection = normalize(float3(0.4, 0.8, 0.5));
     float diffuse = saturate(dot(normalize(normal), lightDirection));
-    return float4(albedo * (0.25 + 0.75 * diffuse), 1.0);
+    return float4(albedo * lerp(_Ambient, 1.0, diffuse), 1.0);
 }
 // @portable-end
 
@@ -62,6 +63,10 @@ cbuffer Params : register(b0, SHADY_PARAMS_SPACE)
     float _InstanceSpread;
     float _ExtrudeAmount;
     uint _InstanceCount;
+
+    // Add your own here: each becomes a control in Shady and a property in the exports.
+    // After @param: the default value, then optionally range(low, high) or color.
+    float _Ambient; // @param 0.25 range(0, 1)
 };
 
 #ifdef SHADY_STAGE_COMPUTE

@@ -1,0 +1,51 @@
+#pragma once
+#include "camera.hpp"
+#include "gpu_backend.hpp"
+
+#include <filesystem>
+#include <string>
+#include <vector>
+
+// Everything a .shady file stores. The shader, mesh and texture stay separate files; they are
+// written relative to the .shady file, so a project folder can be moved.
+struct Project {
+    std::filesystem::path shader, mesh, texture; // absolute; mesh and texture may be empty
+    ShaderParams params;                         // without viewProjection and fields
+    SceneOptions scene;
+    OrbitCamera camera;
+    bool animate = true;
+    bool fitMesh = true;
+};
+
+std::string writeProject(const Project& project, const std::filesystem::path& folder);
+
+// Values that are missing or out of range fall back to defaults; false if it is not a project at all.
+bool readProject(const std::string& text, const std::filesystem::path& folder, Project& project, std::string& error);
+
+// Creates `parent`/`name`/ with a .slang holding `source` and a .shady next to it.
+// Never touches an existing folder. Returns the .shady path, or an empty path and `error`.
+std::filesystem::path createProject(const std::filesystem::path& parent, const std::string& name,
+                                    const std::string& source, std::string& error);
+
+// The window listing recent projects and creating new ones.
+class ProjectManager {
+public:
+    bool visible = false;
+
+    void load(); // recent projects, from the user's preferences folder
+    void remember(const std::filesystem::path& project);
+
+    enum class Action { None, Open, Create, Browse, PickFolder };
+    Action draw();
+
+    std::filesystem::path chosen; // for Open
+    std::string name = "my_shader", parent; // for Create
+    bool copyCurrent = false;
+    std::string error;
+
+private:
+    void store() const;
+
+    std::filesystem::path listFile;
+    std::vector<std::filesystem::path> recent; // newest first
+};

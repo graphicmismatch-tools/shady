@@ -18,13 +18,20 @@ The normal is not updated, so the lighting stays flat.
 
 ## Rim light
 
+Add two parameters to `Params`:
+
+```slang
+float3 _RimColor; // @param 0.6, 0.8, 1.0 color
+float _RimPower;  // @param 3.0 range(0.5, 8)
+```
+
 ```slang
 float4 ShadeFragment(float3 normal, float2 uv, float3 albedo, float time)
 {
     float3 n = normalize(normal);
     float3 view = normalize(float3(0.5, 0.6, 0.6));
-    float rim = pow(1.0 - saturate(dot(n, view)), 3.0);
-    return float4(albedo * 0.3 + float3(0.3, 0.6, 1.0) * rim, 1.0);
+    float rim = pow(1.0 - saturate(dot(n, view)), _RimPower);
+    return float4(albedo * 0.3 + _RimColor * rim, 1.0);
 }
 ```
 

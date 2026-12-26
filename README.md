@@ -3,7 +3,7 @@
 [![build](https://github.com/graphicmismatch-tools/shady/actions/workflows/build.yml/badge.svg)](https://github.com/graphicmismatch-tools/shady/actions/workflows/build.yml)
 
 Shady is a small desktop workbench for live-testing `.slang` shaders: compute writes an instance buffer,
-vertex and fragment draw it. No geometry shaders, no node graph. Exports templates for Unity URP,
+vertex and fragment draw it. Add your own parameters and FBX, glTF or OBJ meshes, and keep it all in `.shady` projects. No geometry shaders, no node graph. Exports templates for Unity URP,
 Unreal Engine and Godot 4.
 
 C++20, CMake, SDL3 (`SDL_GPU`: Vulkan, D3D12, Metal), Dear ImGui. `slangc` runs as a subprocess.
@@ -56,7 +56,7 @@ Needs CMake 3.24+ and a C++20 compiler. The presets use Ninja.
 ```sh
 cmake --preset linux        # or: windows, macos, macos-xcode
 cmake --build --preset linux
-./build/linux/shady [shader.slang]
+./build/linux/shady [project.shady | shader.slang]
 ```
 
 Without Ninja: `cmake -S . -B build && cmake --build build`.
@@ -75,13 +75,14 @@ Without Ninja: `cmake -S . -B build && cmake --build build`.
 
 ### Offline builds
 
-SDL3 and Dear ImGui are pinned to exact commits in `CMakeLists.txt`. Either:
+SDL3, Dear ImGui, ufbx and cgltf are pinned to exact commits in `CMakeLists.txt`. Either:
 
 - **Use local source trees.** Nothing is downloaded:
 
   ```sh
   cmake -S . -B build -DFETCHCONTENT_FULLY_DISCONNECTED=ON \
-    -DFETCHCONTENT_SOURCE_DIR_SDL3=/path/to/SDL -DFETCHCONTENT_SOURCE_DIR_IMGUI=/path/to/imgui
+    -DFETCHCONTENT_SOURCE_DIR_SDL3=/path/to/SDL -DFETCHCONTENT_SOURCE_DIR_IMGUI=/path/to/imgui \
+    -DFETCHCONTENT_SOURCE_DIR_UFBX=/path/to/ufbx -DFETCHCONTENT_SOURCE_DIR_CGLTF=/path/to/cgltf
   ```
 
 - **Reuse a download.** Configure once online with `-DFETCHCONTENT_BASE_DIR=$PWD/deps`, then
@@ -105,6 +106,7 @@ are also readable here:
 - [Slang quick reference](docs/4-slang-reference.md)
 - [Recipes](docs/5-recipes.md)
 - [Troubleshooting](docs/6-troubleshooting.md)
+- [The .shady format](docs/7-shady-format.md)
 
 ## Test
 
@@ -117,5 +119,5 @@ Push a tag such as `v1.0.0`. The pipeline builds all three platforms and publish
 
 ## License
 
-MIT, see [LICENSE](LICENSE). Packages also contain SDL3 (zlib), Dear ImGui (MIT), Slang (Apache 2.0
+MIT, see [LICENSE](LICENSE). Packages also contain SDL3 (zlib), Dear ImGui (MIT), ufbx (MIT), cgltf (MIT), Slang (Apache 2.0
 with LLVM exception) and, on Windows, DXC; their licenses are included.
