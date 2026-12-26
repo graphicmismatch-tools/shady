@@ -1,0 +1,83 @@
+name: build
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, name: linux-x86_64 }
+          - { os: windows-latest, name: windows-x86_64 }
+          - { os: macos-latest, name: macos-arm64 }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb mesa-vulkan-drivers pkg-config \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev \
+            libxtst-dev libxkbcommon-dev libwayland-dev wayland-protocols libdecor-0-dev libegl-dev \
+            libdbus-1-dev
+      - name: Download slangc
+        run: cmake -P cmake/get_slangc.cmake
+      - name: Build
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --config Release --parallel 4
+      - name: Package
+        run: |
+          name="shady-${{ matrix.name }}"
+          cmake --install build --config Release --component shady --prefix "$name"
+          if [ "$RUNNER_OS" = Windows ]; then 7z a "$name.zip" "$name" > /dev/null
+          else tar czf "$name.tar.gz" "$name"; fi
+      # Runs the packaged copy from another folder, so it also proves the package is complete.
+      - name: Smoke test
+        run: |
+          mkdir -p "$RUNNER_TEMP/try" && mv "shady-${{ matrix.name }}" "$RUNNER_TEMP/try/" && mv tools tools-hidden
+          cd "$RUNNER_TEMP/try/shady-${{ matrix.name }}"
+          if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a ./shady --smoke "$GITHUB_WORKSPACE/smoke"
+          else ./shady --smoke "$GITHUB_WORKSPACE/smoke"; fi
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: smoke-${{ matrix.name }}
+          path: smoke
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v7
+        with:
+          name: shady-${{ matrix.name }}
+          path: |
+            shady-*.tar.gz
+            shady-*.zip
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: shady-*
+          merge-multiple: true
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" shady-* --repo "$GITHUB_REPOSITORY" --generate-notes
