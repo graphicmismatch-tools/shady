@@ -73,7 +73,7 @@ stage separately and passes the right slots as macros:
 | `SHADY_INSTANCES_OUT` | Register of `_InstancesOut` |
 | `SHADY_STAGE_VERTEX`, `SHADY_STAGE_FRAGMENT`, `SHADY_STAGE_COMPUTE` | Defined while compiling that stage |
 
-Other tools, such as the Slang language server, will report these as undefined.
+Shady's own editor knows these macros. Other editors will report them as undefined.
 
 ## Includes and modules
 

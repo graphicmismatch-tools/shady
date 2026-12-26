@@ -1,5 +1,6 @@
 #include "camera.hpp"
 #include "compiler.hpp"
+#include "editor.hpp"
 #include "exporters.hpp"
 #include "gpu_backend.hpp"
 #include "help.hpp"
@@ -59,8 +60,7 @@ struct App {
     bool dirty = false;
     fs::file_time_type fileTime{};
     double nextFileCheck = 0;
-    int cursorLine = 1, cursorColumn = 1;
-    std::string cursorWord;
+    CodeEditor editor;
     HelpWindow help;
 
     std::future<CompileResult> compiling;
@@ -230,7 +230,7 @@ struct App {
         if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_S, global)) save(file);
         if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_O, global)) showDialog(OpenDialog);
         if (ImGui::Shortcut(ImGuiKey_F1, global)) help.toggle();
-        if (ImGui::Shortcut(ImGuiMod_Shift | ImGuiKey_F1, global)) help.search(cursorWord);
+        if (ImGui::Shortcut(ImGuiMod_Shift | ImGuiKey_F1, global)) help.search(editor.wordAtCursor());
 
         if (!ImGui::BeginMenuBar()) return;
         if (ImGui::BeginMenu("File")) {
@@ -254,6 +254,7 @@ struct App {
         }
         if (ImGui::BeginMenu("Help")) {
             if (ImGui::MenuItem("Documentation", "F1")) help.toggle();
+            const std::string cursorWord = editor.wordAtCursor();
             const std::string lookUp = "Look up '" + cursorWord + "'";
             if (ImGui::MenuItem(cursorWord.empty() ? "Look up word" : lookUp.c_str(), "Shift+F1", false, !cursorWord.empty()))
                 help.search(cursorWord);
@@ -283,32 +284,6 @@ struct App {
             runPending();
         if (saveFirst || discard || cancel) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
-    }
-
-    void drawEditor() {
-        auto trackCursor = [](ImGuiInputTextCallbackData* data) {
-            auto* app = static_cast<App*>(data->UserData);
-            app->cursorLine = app->cursorColumn = 1;
-            for (int i = 0; i < data->CursorPos; ++i) {
-                ++app->cursorColumn;
-                if (data->Buf[i] == '\n') {
-                    ++app->cursorLine;
-                    app->cursorColumn = 1;
-                }
-            }
-            auto isWord = [&](int i) { return SDL_isalnum((unsigned char)data->Buf[i]) || data->Buf[i] == '_'; };
-            int begin = data->CursorPos, end = data->CursorPos;
-            while (begin > 0 && isWord(begin - 1)) --begin;
-            while (end < data->BufTextLen && isWord(end)) ++end;
-            app->cursorWord.assign(data->Buf + begin, data->Buf + end);
-            return 0;
-        };
-        const ImVec2 size(-1, -ImGui::GetTextLineHeightWithSpacing());
-        if (ImGui::InputTextMultiline("##source", &source, size,
-                                      ImGuiInputTextFlags_AllowTabInput | ImGuiInputTextFlags_CallbackAlways,
-                                      trackCursor, this))
-            dirty = true;
-        ImGui::TextDisabled("Ln %d, Col %d", cursorLine, cursorColumn);
     }
 
     void drawViewport() {
@@ -389,7 +364,7 @@ struct App {
         const float controlsWidth = ImGui::GetFontSize() * 23;
         ImGui::BeginChild("top", ImVec2(0, area.y * 0.75f), ImGuiChildFlags_ResizeY);
         ImGui::BeginChild("editor", ImVec2(area.x * 0.4f, 0), ImGuiChildFlags_ResizeX);
-        drawEditor();
+        if (editor.draw(source, file)) dirty = true;
         ImGui::EndChild();
         ImGui::SameLine();
         ImGui::BeginChild("viewport", ImVec2(-controlsWidth, 0), 0,

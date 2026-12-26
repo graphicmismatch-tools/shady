@@ -88,6 +88,11 @@ SDL3 and Dear ImGui are pinned to exact commits in `CMakeLists.txt`. Either:
   configure any other build directory offline with the same flag plus
   `-DFETCHCONTENT_FULLY_DISCONNECTED=ON`.
 
+## Editor
+
+Syntax highlighting, code completion and parameter hints are built in. They come from `slangd`, the
+language server shipped with Slang: it runs locally and uses no AI.
+
 ## Documentation
 
 Press `F1` in the app. The help works offline and covers Shady itself plus the official Slang user

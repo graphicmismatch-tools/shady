@@ -21,12 +21,26 @@ On macOS, use Cmd in place of Ctrl.
 | Ctrl+R | Compile the editor text, saved or not |
 | Ctrl+S | Save |
 | Ctrl+O | Open |
+| Ctrl+Z, Ctrl+Y | Undo, redo |
+| Ctrl+Space | Show suggestions |
+| Tab, Enter | Insert the selected suggestion |
+| Up, Down | Choose a suggestion |
+| Esc | Close suggestions or parameter hints |
 | F1 | Show or hide this help |
 | Shift+F1 | Search the help for the word under the text cursor |
 | Drag in viewport | Orbit |
 | Scroll in viewport | Zoom |
 
 You can also drop a `.slang` file on the window to open it, or a PNG or BMP to use it as `_MainTex`.
+
+## Suggestions while typing
+
+The editor suggests names as you type, and members after a dot. The panel next to the list describes the
+selected entry. Inside a call, the parameters appear above the line with the current one highlighted.
+
+Suggestions come from `slangd`, the language server in the Slang download. It analyses your code on
+this computer, using the same compiler as the preview. Nothing is sent anywhere and no AI is involved.
+Without `slangd`, you still get keywords, common functions and the names used in the file.
 
 ## Scene controls
 

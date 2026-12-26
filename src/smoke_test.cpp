@@ -2,7 +2,9 @@
 
 #include "camera.hpp"
 #include "exporters.hpp"
+#include "editor.hpp"
 #include "help.hpp"
+#include "language_server.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -122,6 +124,31 @@ int runSmokeTest(GpuBackend& gpu, const fs::path& outDir) {
     const auto deadLinks = help.brokenLinks();
     for (const auto& link : deadLinks) std::printf("      broken link in %s\n", link.c_str());
     check(deadLinks.empty(), "help links resolve");
+
+    const std::string sample = "/* a\nb */ float3 x = lerp(1.5e-3, _Time); // end";
+    std::string kinds;
+    for (const Token& token : tokenize(sample)) kinds += char('0' + int(token.kind));
+    check(kinds == "1140050609" "001", "syntax tokens");
+    check(inComputeSection(source, source.find("computeMain")) && !inComputeSection(source, source.find("vertexMain")),
+          "compute section is detected");
+
+    // Ask slangd for members twice (edits must stay in sync), then inside the compute stage.
+    LanguageServer server;
+    auto offers = [&](const char* before, const std::string& typed, bool compute, const char* expected) {
+        std::string edited = source;
+        const size_t place = edited.find(before);
+        edited.insert(place, typed + "\n");
+        server.setDocument(file, edited, compute);
+        server.complete(place + typed.size());
+        for (const Uint64 start = SDL_GetTicks(); !server.completionsReady && SDL_GetTicks() - start < 15000; SDL_Delay(5))
+            server.poll();
+        return std::any_of(server.completions.begin(), server.completions.end(),
+                           [&](const Completion& item) { return item.label == expected; });
+    };
+    server.setDocument(file, source, false);
+    check(offers("    return result;", "    result.", false, "positionScale"), "slangd completes members");
+    check(offers("    float4 color = Shade", "    input.", false, "uv"), "slangd follows edits");
+    check(offers("    if (id.x <", "    _Inst", true, "_InstancesOut"), "slangd sees the compute stage");
 
     std::printf("%d failure(s)\n", failures);
     return failures ? 1 : 0;

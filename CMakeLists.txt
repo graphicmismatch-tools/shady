@@ -56,7 +56,8 @@ target_link_libraries(imgui_sdl PUBLIC SDL3::SDL3-static)
 
 # --- App ----------------------------------------------------------------------
 add_executable(shady
-  src/main.cpp src/gpu_backend.cpp src/compiler.cpp src/mesh.cpp src/exporters.cpp src/help.cpp src/smoke_test.cpp)
+  src/main.cpp src/gpu_backend.cpp src/compiler.cpp src/mesh.cpp src/exporters.cpp src/help.cpp src/smoke_test.cpp
+  src/editor.cpp src/language_server.cpp src/syntax.cpp)
 target_link_libraries(shady PRIVATE imgui_sdl)
 target_compile_definitions(shady PRIVATE
   SLANGC_EXECUTABLE="${slangc_path}"
