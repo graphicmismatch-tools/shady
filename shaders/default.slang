@@ -2,51 +2,104 @@
 //
 // Everything between the @portable markers is copied verbatim into the Unity,
 // Unreal and Godot exports, so keep it to the HLSL/GLSL common subset:
-//   - no resources, semantics, casts like (float3)0, or mul()
-//   - the only globals you can use are the parameters you add to Params
+//   - no semantics, casts like (float3)0, or mul()
+//   - globals: only the parameters you add to Params, and the functions listed below
 //   - write float literals as 1.0 and splats as float3(x, x, x)
-//   - keep the struct and the three function signatures unchanged
+//   - keep the structs and function signatures unchanged; ShadyInstance can be extended
+//
+// Functions from outside the section: SampleMain(uv) and one like it for every texture you add.
+// PostProcess can also call SceneColor(uv) and SceneDepth(uv).
 
 // @portable-begin
 struct ShadyInstance
 {
     float4 positionScale; // xyz = position, w = uniform scale
     float4 colorExtrude;  // rgb = tint,     w = extrusion along the normal
+    // Add float4 members here to remember more between frames, such as a velocity.
+};
+
+struct ShadyCompute
+{
+    uint id;
+    uint count;
+    uint frame; // 0 on the first frame: previous holds nothing yet
+    float time;
+    float deltaTime;
+    float spread;
+    float extrude;
+};
+
+struct ShadyVertex // object space
+{
+    float3 position;
+    float3 normal;
+    float2 uv;
+    float extrude;
+    uint id; // instance
+};
+
+struct ShadySurface
+{
+    float3 objectPosition; // before displacement, so it matches ShadyVertex.position
+    float3 position;       // world space
+    float3 normal;         // world space
+    float3 view;           // towards the camera
+    float2 uv;
+    float3 albedo; // linear: instance tint * _BaseColor * _MainTex
+    uint id;
 };
 
 // Compute stage: lay instances out on a grid with a travelling wave.
-ShadyInstance ComputeInstance(uint id, uint count, float time, float spread, float extrude)
+// previous is what this returned for the same instance on the last frame.
+ShadyInstance ComputeInstance(ShadyCompute c, ShadyInstance previous)
 {
-    float side = ceil(sqrt(float(count)));
-    float row = floor(float(id) / side);
-    float column = float(id) - row * side;
+    float side = ceil(sqrt(float(c.count)));
+    float row = floor(float(c.id) / side);
+    float column = float(c.id) - row * side;
     float2 cell = float2(column, row) - 0.5 * (side - 1.0);
-    float2 ground = cell * spread;
+    float2 ground = cell * c.spread;
 
-    float wave = 0.5 + 0.5 * sin(time * 2.0 - length(cell) * 0.6);
+    float wave = 0.5 + 0.5 * sin(c.time * 2.0 - length(cell) * 0.6);
     float3 low = float3(0.15, 0.35, 0.95);
     float3 high = float3(1.0, 0.55, 0.2);
 
-    ShadyInstance result;
-    result.positionScale = float4(ground.x, wave * spread * 0.5, ground.y, 0.6 + 0.4 * wave);
-    result.colorExtrude = float4(lerp(low, high, wave), extrude * wave);
+    ShadyInstance result = previous;
+    result.positionScale = float4(ground.x, wave * c.spread * 0.5, ground.y, 0.6 + 0.4 * wave);
+    result.colorExtrude = float4(lerp(low, high, wave), c.extrude * wave);
     return result;
 }
 
 // Vertex stage: object-space displacement (this is what replaces geometry shaders).
-float3 DisplaceVertex(float3 position, float3 normal, float extrude, float time)
+float3 DisplaceVertex(ShadyVertex v, float time)
 {
-    return position + normal * extrude;
+    return v.position + v.normal * v.extrude;
 }
 
-// Fragment stage: normal is in world space; colors are linear.
-// albedo already includes the instance tint, _BaseColor and _MainTex.
-float4 ShadeFragment(float3 normal, float2 uv, float3 albedo, float time)
+// The normal of the displaced surface, found by displacing two points close by.
+float3 DisplaceNormal(ShadyVertex v, float time)
+{
+    float3 side = abs(v.normal.y) < 0.9 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
+    float3 tangent = normalize(cross(side, v.normal));
+    float3 bitangent = cross(v.normal, tangent);
+    float3 center = DisplaceVertex(v, time);
+    ShadyVertex a = v;
+    ShadyVertex b = v;
+    a.position += tangent * 0.002;
+    b.position += bitangent * 0.002;
+    float3 n = cross(DisplaceVertex(a, time) - center, DisplaceVertex(b, time) - center);
+    return dot(n, n) > 0.0 ? normalize(n) : v.normal;
+}
+
+// Fragment stage: colors are linear. Alpha counts when Blend is not Opaque.
+float4 ShadeFragment(ShadySurface s, float time)
 {
     float3 lightDirection = normalize(float3(0.4, 0.8, 0.5));
-    float diffuse = saturate(dot(normalize(normal), lightDirection));
-    return float4(albedo * lerp(_Ambient, 1.0, diffuse), 1.0);
+    float diffuse = saturate(dot(normalize(s.normal), lightDirection));
+    return float4(s.albedo * lerp(_Ambient, 1.0, diffuse), 1.0);
 }
+
+// Optional: define this to process the finished image. SceneDepth is the distance from the camera.
+// float3 PostProcess(float2 uv, float2 texel, float time) { return SceneColor(uv); }
 // @portable-end
 
 // --- Shady host bindings -------------------------------------------------
@@ -63,11 +116,36 @@ cbuffer Params : register(b0, SHADY_PARAMS_SPACE)
     float _InstanceSpread;
     float _ExtrudeAmount;
     uint _InstanceCount;
+    uint _Frame;
+    float _DeltaTime;
+    float3 _CameraPosition;
+    float2 _DepthParams;
+    float2 _ViewportSize;
 
     // Add your own here: each becomes a control in Shady and a property in the exports.
     // After @param: the default value, then optionally range(low, high) or color.
     float _Ambient; // @param 0.25 range(0, 1)
 };
+
+// Textures: slots 0 to 5, white until you load an image. SHADY_TEXTURE(Noise, 1) declares _NoiseTex
+// and SampleNoise(uv), and adds a control. Add "// @param linear" when the image is data, not color.
+// They work in every stage; before the fragment stage they read the full-size image.
+#if defined(SHADY_STAGE_VERTEX) || defined(SHADY_STAGE_COMPUTE)
+#define SHADY_SAMPLE(texture, uv) texture.SampleLevel(uv, 0)
+#else
+#define SHADY_SAMPLE(texture, uv) texture.Sample(uv)
+#endif
+#define SHADY_TEXTURE(name, slot) \
+    [[vk::binding(slot, SHADY_TEXTURE_SET)]] Sampler2D _##name##Tex : register(t##slot, SHADY_TEXTURE_SPACE) : register(s##slot, SHADY_TEXTURE_SPACE); \
+    float4 Sample##name(float2 uv) { return SHADY_SAMPLE(_##name##Tex, uv); }
+
+SHADY_TEXTURE(Main, 0)
+
+// The finished scene, for PostProcess only.
+[[vk::binding(6, 2)]] Sampler2D _SceneColor : register(t6, space2) : register(s6, space2);
+[[vk::binding(7, 2)]] Sampler2D _SceneDepth : register(t7, space2) : register(s7, space2);
+float3 SceneColor(float2 uv) { return _SceneColor.SampleLevel(uv, 0).rgb; }
+float SceneDepth(float2 uv) { return _DepthParams.y / (_SceneDepth.SampleLevel(uv, 0).r + _DepthParams.x); }
 
 #ifdef SHADY_STAGE_COMPUTE
 
@@ -78,18 +156,27 @@ RWStructuredBuffer<ShadyInstance> _InstancesOut : register(SHADY_INSTANCES_OUT, 
 [numthreads(64, 1, 1)]
 void computeMain(uint3 id : SV_DispatchThreadID)
 {
-    if (id.x < _InstanceCount)
-        _InstancesOut[id.x] = ComputeInstance(id.x, _InstanceCount, _Time, _InstanceSpread, _ExtrudeAmount);
+    if (id.x >= _InstanceCount)
+        return;
+    ShadyCompute c;
+    c.id = id.x;
+    c.count = _InstanceCount;
+    c.frame = _Frame;
+    c.time = _Time;
+    c.deltaTime = _DeltaTime;
+    c.spread = _InstanceSpread;
+    c.extrude = _ExtrudeAmount;
+    _InstancesOut[id.x] = ComputeInstance(c, _InstancesOut[id.x]);
 }
 
 #else
 
-[[vk::binding(0, 0)]]
+[[vk::binding(SHADY_INSTANCES_BINDING, 0)]]
 StructuredBuffer<ShadyInstance> _Instances : register(SHADY_INSTANCES_IN, space0);
 
-// The one texture slot. White until you load an image. Fragment stage only.
-[[vk::binding(0, 2)]]
-Sampler2D _MainTex : register(t0, space2) : register(s0, space2);
+// Which instance to draw when: from far to near with alpha blending, otherwise 0, 1, 2, ...
+[[vk::binding(SHADY_ORDER_BINDING, 0)]]
+StructuredBuffer<uint> _Order : register(SHADY_ORDER_IN, space0);
 
 // SDL_GPU's D3D12 backend requires TEXCOORDn for every vertex input.
 struct VertexInput
@@ -105,20 +192,33 @@ struct Varyings
     float3 normal : TEXCOORD0;
     float2 uv : TEXCOORD1;
     float3 color : TEXCOORD2;
+    float3 objectPosition : TEXCOORD3;
+    float3 worldPosition : TEXCOORD4;
+    nointerpolation uint id : TEXCOORD5;
 };
 
 [shader("vertex")]
-Varyings vertexMain(VertexInput input, uint instanceId : SV_InstanceID)
+Varyings vertexMain(VertexInput input, uint drawId : SV_InstanceID)
 {
+    uint instanceId = _Order[drawId];
     ShadyInstance inst = _Instances[instanceId];
-    float3 local = DisplaceVertex(input.position, input.normal, inst.colorExtrude.w, _Time);
+    ShadyVertex v;
+    v.position = input.position;
+    v.normal = input.normal;
+    v.uv = input.uv;
+    v.extrude = inst.colorExtrude.w;
+    v.id = instanceId;
+    float3 local = DisplaceVertex(v, _Time);
     float3 world = inst.positionScale.xyz + local * inst.positionScale.w * _Scale;
 
     Varyings output;
     output.position = mul(_ViewProjection, float4(world, 1.0));
-    output.normal = input.normal;
+    output.normal = DisplaceNormal(v, _Time);
     output.uv = input.uv;
     output.color = inst.colorExtrude.rgb;
+    output.objectPosition = input.position;
+    output.worldPosition = world;
+    output.id = instanceId;
     return output;
 }
 
@@ -132,9 +232,44 @@ float3 LinearToSrgb(float3 c)
 [shader("fragment")]
 float4 fragmentMain(Varyings input) : SV_Target
 {
-    float3 albedo = input.color * _BaseColor.rgb * _MainTex.Sample(input.uv).rgb;
-    float4 color = ShadeFragment(input.normal, input.uv, albedo, _Time);
+    ShadySurface s;
+    s.objectPosition = input.objectPosition;
+    s.position = input.worldPosition;
+    s.normal = input.normal;
+    s.view = normalize(_CameraPosition - input.worldPosition);
+    s.uv = input.uv;
+    s.albedo = input.color * _BaseColor.rgb * SampleMain(input.uv).rgb;
+    s.id = input.id;
+    float4 color = ShadeFragment(s, _Time);
+#ifdef SHADY_POST
+    return color; // postMain does the encoding
+#else
     return float4(LinearToSrgb(color.rgb), color.a);
+#endif
 }
 
+#ifdef SHADY_POST // set when PostProcess is defined
+
+struct ScreenVaryings
+{
+    float4 position : SV_Position;
+    float2 uv : TEXCOORD0;
+};
+
+[shader("vertex")]
+ScreenVaryings postVertexMain(uint id : SV_VertexID) // one triangle that covers the screen
+{
+    ScreenVaryings output;
+    output.uv = float2(float((id << 1) & 2), float(id & 2));
+    output.position = float4(output.uv * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0);
+    return output;
+}
+
+[shader("fragment")]
+float4 postMain(ScreenVaryings input) : SV_Target
+{
+    return float4(LinearToSrgb(PostProcess(input.uv, 1.0 / _ViewportSize, _Time)), 1.0);
+}
+
+#endif
 #endif

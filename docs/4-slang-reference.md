@@ -59,7 +59,7 @@ vectors use `select`, not `?:`.
 
 ```slang
 float4 a = _MainTex.Sample(uv);            // fragment stage: picks the mip level
-float4 b = _MainTex.SampleLevel(uv, 0.0);  // any stage: you pick it
+float4 b = _MainTex.SampleLevel(uv, 0.0);  // you pick it; also allowed inside branches
 ```
 
 ## Differences from GLSL
@@ -148,7 +148,7 @@ float slope(float x)
 void computeMain(uint3 id : SV_DispatchThreadID)
 {
     if (id.x >= _InstanceCount) return;
-    _InstancesOut[id.x] = ComputeInstance(id.x, _InstanceCount, _Time, _InstanceSpread, _ExtrudeAmount);
+    _InstancesOut[id.x].positionScale = float4(float(id.x) * _InstanceSpread, 0.0, 0.0, 1.0);
 }
 ```
 

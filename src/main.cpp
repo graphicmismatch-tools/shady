@@ -15,16 +15,18 @@
 #include <imgui_stdlib.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdio>
-#include <cstring>
 #include <fstream>
 #include <future>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace fs = std::filesystem;
 
@@ -63,9 +65,16 @@ struct App {
     fs::path projectFile;    // empty: only a shader is open
     std::string savedProject;
     ProjectManager projects;
-    fs::path meshFile, textureFile; // empty: none, plain white
+    fs::path meshFile; // empty: none
+    std::map<std::string, fs::path> textures; // by name in the shader
+    struct LoadedTexture {
+        fs::path path;
+        bool linear = false;
+        bool operator==(const LoadedTexture&) const = default;
+    };
+    std::array<LoadedTexture, kTextureSlots> loadedTextures;
+    std::string textureTarget; // which one the open file dialog is for
     bool fitMesh = true;
-    size_t meshTriangles = 0;
     bool dirty = false;
     fs::file_time_type fileTime{};
     double nextFileCheck = 0;
@@ -114,7 +123,11 @@ struct App {
             params.fields.clear();
             for (const ShaderField& field : result.fields)
                 if (!isBuiltinParam(field.name)) params.fields.push_back(field);
-            print("Compiled " + utf8(file.filename()) + (hasCompute ? " (compute, vertex, fragment)" : " (vertex, fragment)"));
+            params.textures = result.textures;
+            params.instanceStride = result.instanceStride;
+            print("Compiled " + utf8(file.filename()) + (hasCompute ? " (compute, vertex, fragment" : " (vertex, fragment") +
+                  (result.hasPost ? ", post)" : ")"));
+            syncTextures();
         }
         if (compileAgain) {
             compileAgain = false;
@@ -148,7 +161,7 @@ struct App {
     // What the open project looks like on disk once saved. Orbiting the camera or letting time
     // run is not an edit worth asking about, so `forComparing` leaves those out.
     std::string projectText(bool forComparing) const {
-        Project project{file, meshFile, textureFile, params, scene, camera, animate, fitMesh};
+        Project project{file, meshFile, textures, params, scene, camera, animate, fitMesh};
         if (forComparing) {
             project.camera = {};
             project.params.time = 0;
@@ -171,6 +184,8 @@ struct App {
         if (!openShader(project.shader)) return false;
         projectFile = absolute;
         project.params.fields = std::move(params.fields); // until the compile finishes
+        project.params.textures = std::move(params.textures);
+        project.params.instanceStride = params.instanceStride;
         params = std::move(project.params);
         scene = project.scene;
         camera = project.camera;
@@ -180,9 +195,7 @@ struct App {
         gpu.setMesh({});
         meshFile = project.mesh;
         if (!meshFile.empty()) loadMesh(meshFile);
-        gpu.setTexture(nullptr);
-        textureFile = project.texture;
-        if (!textureFile.empty()) loadTexture(textureFile);
+        textures = std::move(project.textures); // loaded once the compile tells their slots
         savedProject = projectText(true);
         projects.remember(projectFile);
         return true;
@@ -310,17 +323,45 @@ struct App {
         if (kind == FolderDialog) SDL_ShowOpenFolderDialog(finish, request, window, projects.parent.c_str(), false);
     }
 
-    bool loadTexture(const fs::path& path) {
+    const ShaderTexture* findTexture(const std::string& name) const {
+        for (const ShaderTexture& texture : params.textures)
+            if (texture.name == name) return &texture;
+        return nullptr;
+    }
+
+    bool loadTexture(const ShaderTexture& texture, const fs::path& path) {
         SDL_Surface* image = SDL_LoadSurface(utf8(path).c_str());
-        const bool ok = image && gpu.setTexture(image);
+        const bool ok = image && gpu.setTexture(texture.slot, image, texture.linear);
         if (ok) {
-            textureFile = path;
-            note("Loaded _MainTex from " + utf8(path));
+            loadedTextures[texture.slot] = {path, texture.linear};
+            note("Loaded " + texture.name + " from " + utf8(path));
         } else {
             note("error: cannot load " + utf8(path) + ": " + SDL_GetError() + " (PNG and BMP are supported)");
         }
         SDL_DestroySurface(image);
         return ok;
+    }
+
+    void pickTexture(const std::string& name, const fs::path& path) {
+        const ShaderTexture* texture = findTexture(name);
+        if (!texture) note("error: this shader has no texture to load " + utf8(path.filename()) + " into");
+        else if (loadTexture(*texture, path)) textures[name] = path;
+    }
+
+    // After a compile: a texture may have moved to another slot, or be new.
+    void syncTextures() {
+        std::array<const ShaderTexture*, kTextureSlots> declared{};
+        for (const ShaderTexture& texture : params.textures) declared[texture.slot] = &texture;
+        for (uint32_t slot = 0; slot < kTextureSlots; ++slot) {
+            LoadedTexture wanted;
+            if (declared[slot])
+                if (const auto found = textures.find(declared[slot]->name); found != textures.end() && !found->second.empty())
+                    wanted = {found->second, declared[slot]->linear};
+            if (wanted == loadedTextures[slot]) continue;
+            // A failed file stays in `textures`, so that saving does not drop it.
+            if (wanted.path.empty() || !loadTexture(*declared[slot], wanted.path)) gpu.setTexture(slot, nullptr);
+            loadedTextures[slot] = wanted;
+        }
     }
 
     // ponytail: parses on the UI thread; move to std::async if big scans make it stall for too long.
@@ -336,16 +377,20 @@ struct App {
             return false;
         }
         meshFile = path;
-        meshTriangles = mesh.indices.size() / 3;
-        note("Loaded " + utf8(path) + " (" + std::to_string(meshTriangles) + " triangles)");
+        note("Loaded " + utf8(path) + " (" + std::to_string(mesh.indices.size() / 3) + " triangles)");
         return true;
     }
 
     void pickMesh(const fs::path& path) {
         if (!loadMesh(path)) return;
         scene.mesh = MeshKind::Custom;
+        limitInstances();
+    }
+
+    void limitInstances() {
+        gpu.setSubdivision(scene.subdivision);
         // A detailed mesh times a thousand instances can hang the GPU, and unsaved edits with it.
-        const auto affordable = uint32_t(std::clamp<size_t>(20'000'000 / meshTriangles, 1, GpuBackend::kMaxInstances));
+        const auto affordable = uint32_t(std::clamp<size_t>(20'000'000 / std::max(1u, gpu.triangles(scene.mesh)), 1, GpuBackend::kMaxInstances));
         if (params.instanceCount > affordable) {
             params.instanceCount = affordable;
             note("Lowered Instances to " + std::to_string(affordable) + " to keep the preview responsive.");
@@ -360,7 +405,7 @@ struct App {
             std::string extension = utf8(fromUtf8(event.drop.data).extension());
             for (char& c : extension) c = char(SDL_tolower(c));
             if (extension == ".png" || extension == ".bmp")
-                loadTexture(fromUtf8(event.drop.data));
+                pickTexture(params.textures.empty() ? "" : params.textures[0].name, fromUtf8(event.drop.data));
             else if (extension == ".obj" || extension == ".fbx" || extension == ".gltf" || extension == ".glb")
                 pickMesh(fromUtf8(event.drop.data));
             else
@@ -370,7 +415,7 @@ struct App {
             if (event.user.code == OpenDialog) request(Pending::Open, fromUtf8(text));
             if (event.user.code == SaveShaderDialog) saveShader(fromUtf8(text));
             if (event.user.code == SaveProjectDialog) saveProjectAs(fromUtf8(text));
-            if (event.user.code == TextureDialog) loadTexture(fromUtf8(text));
+            if (event.user.code == TextureDialog) pickTexture(textureTarget, fromUtf8(text));
             if (event.user.code == MeshDialog) pickMesh(fromUtf8(text));
             if (event.user.code == FolderDialog) projects.parent = text;
             if (event.user.code < 0) print(std::string("error: file dialog failed: ") + text +
@@ -380,7 +425,7 @@ struct App {
     }
 
     void exportTo(ExportTarget target) {
-        print(exportShader(target, source, file, params, projectFile.empty() ? fs::path("out") : projectFile.parent_path() / "out").message);
+        print(exportShader(target, source, file, params, scene, projectFile.empty() ? fs::path("out") : projectFile.parent_path() / "out").message);
     }
 
     void drawMenu() {
@@ -474,14 +519,22 @@ struct App {
         int mesh = int(scene.mesh);
         if (ImGui::Combo("Mesh", &mesh, kMeshNames, int(MeshKind::Count))) {
             if (MeshKind(mesh) == MeshKind::Custom && meshFile.empty()) showDialog(MeshDialog);
-            else scene.mesh = MeshKind(mesh);
+            else {
+                scene.mesh = MeshKind(mesh);
+                limitInstances();
+            }
         }
         if (scene.mesh == MeshKind::Custom) {
             if (ImGui::Button(utf8(meshFile.filename()).c_str(), ImVec2(ImGui::CalcItemWidth(), 0))) showDialog(MeshDialog);
             ImGui::SameLine(0, ImGui::GetStyle().ItemInnerSpacing.x);
             ImGui::TextUnformatted("Mesh file");
             if (ImGui::Checkbox("Fit to 1 unit", &fitMesh)) loadMesh(meshFile);
+        } else if (ImGui::SliderInt("Subdivision", &scene.subdivision, 0, kMaxSubdivision, "%d", ImGuiSliderFlags_AlwaysClamp)) {
+            limitInstances();
         }
+        int blend = int(scene.blend), cull = int(scene.cull);
+        if (ImGui::Combo("Blend", &blend, kBlendNames, int(Blend::Count))) scene.blend = Blend(blend);
+        if (ImGui::Combo("Cull faces", &cull, kCullNames, int(Cull::Count))) scene.cull = Cull(cull);
         int count = int(params.instanceCount);
         if (ImGui::SliderInt("Instances", &count, 1, int(GpuBackend::kMaxInstances), "%d",
                              ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp))
@@ -492,21 +545,44 @@ struct App {
         ImGui::Checkbox("Wireframe", &scene.wireframe);
         ImGui::ColorEdit3("Clear color", &scene.clearColor.r);
         if (ImGui::Button("Reset camera")) camera = {};
+        ImGui::SameLine();
+        if (ImGui::Button("Restart")) { // simulations start over
+            params.time = 0;
+            gpu.restart();
+        }
 
         ImGui::SeparatorText("Uniforms");
         ImGui::Checkbox("Animate _Time", &animate);
         ImGui::DragFloat("_Time", &params.time, 0.01f);
         ImGui::ColorEdit4("_BaseColor", params.baseColor);
-        if (ImGui::Button(textureFile.empty() ? "Load..." : utf8(textureFile.filename()).c_str(), ImVec2(ImGui::CalcItemWidth(), 0)))
-            showDialog(TextureDialog);
-        ImGui::SameLine(0, ImGui::GetStyle().ItemInnerSpacing.x);
-        ImGui::TextUnformatted("_MainTex");
-        ImGui::BeginDisabled(textureFile.empty());
-        if (ImGui::Button("Clear texture") && gpu.setTexture(nullptr)) textureFile.clear();
-        ImGui::EndDisabled();
         ImGui::DragFloat("_Scale", &params.scale, 0.01f, 0, 100);
         ImGui::DragFloat("_InstanceSpread", &params.instanceSpread, 0.01f, 0, 100);
         ImGui::DragFloat("_ExtrudeAmount", &params.extrudeAmount, 0.005f, -10, 10);
+
+        if (!params.textures.empty()) ImGui::SeparatorText("Textures");
+        for (const ShaderTexture& texture : params.textures) {
+            ImGui::PushID(texture.name.c_str());
+            const auto found = textures.find(texture.name);
+            const bool empty = found == textures.end() || found->second.empty();
+            const float clearWidth = ImGui::GetFrameHeight(), gap = ImGui::GetStyle().ItemInnerSpacing.x;
+            if (ImGui::Button(empty ? "Load..." : utf8(found->second.filename()).c_str(), ImVec2(ImGui::CalcItemWidth() - clearWidth - gap, 0))) {
+                textureTarget = texture.name;
+                showDialog(TextureDialog);
+            }
+            ImGui::SameLine(0, gap);
+            ImGui::BeginDisabled(empty);
+            const bool clear = ImGui::Button("x", ImVec2(clearWidth, 0));
+            ImGui::SetItemTooltip("Clear");
+            ImGui::EndDisabled();
+            ImGui::SameLine(0, gap);
+            ImGui::TextUnformatted(texture.name.c_str());
+            ImGui::PopID();
+            if (clear) {
+                textures.erase(texture.name);
+                gpu.setTexture(texture.slot, nullptr);
+                loadedTextures[texture.slot] = {};
+            }
+        }
 
         ImGui::SeparatorText("Parameters");
         if (params.fields.empty()) ImGui::TextDisabled("Add members to Params (see F1)");
@@ -617,7 +693,8 @@ struct App {
         ImGui_ImplSDLGPU3_NewFrame();
         ImGui_ImplSDL3_NewFrame();
         ImGui::NewFrame();
-        if (animate) params.time += ImGui::GetIO().DeltaTime;
+        params.deltaTime = animate ? std::min(ImGui::GetIO().DeltaTime, 0.1f) : 0; // a stall must not blow up simulations
+        params.time += params.deltaTime;
         drawUi();
         drawProjects();
         help.draw();
@@ -649,12 +726,94 @@ int fail(const char* what) {
     return 1;
 }
 
+constexpr const char* kUsage = R"(Usage:
+  shady [project.shady | shader.slang]   open the editor
+  shady --render <input> <output.png>    draw a project or shader without a window
+        --size <width>x<height>          default 1280x720
+        --frames <count>                 1/60 second each, for simulations; default 1
+  shady --smoke <folder>                 run the self test, writing its images there
+  shady --help
+)";
+
+int usageError(const std::string& problem) {
+    std::fprintf(stderr, "shady: %s\n\n%s", problem.c_str(), kUsage);
+    return 2;
+}
+
+int renderToFile(int argc, char** argv) {
+    int width = 1280, height = 720, frames = 1;
+    std::vector<const char*> paths;
+    for (int i = 2; i < argc; ++i) {
+        const std::string option = argv[i];
+        const char* value = i + 1 < argc ? argv[i + 1] : "";
+        char rest = 0;
+        if (option == "--size") {
+            if (std::sscanf(value, "%5dx%5d%c", &width, &height, &rest) != 2 || width < 1 || height < 1 || width > 8192 || height > 8192)
+                return usageError("--size needs a width and height up to 8192, such as 1280x720");
+            ++i;
+        } else if (option == "--frames") {
+            if (std::sscanf(value, "%6d%c", &frames, &rest) != 1 || frames < 1) return usageError("--frames needs a number from 1 to 999999");
+            ++i;
+        } else if (option.starts_with("--")) {
+            return usageError("unknown option " + option);
+        } else {
+            paths.push_back(argv[i]);
+        }
+    }
+    if (paths.size() != 2) return usageError("--render needs an input and an output file");
+
+    // Nothing is shown, so a machine without a display will do.
+    if (!SDL_Init(SDL_INIT_VIDEO)) {
+        SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen");
+        if (!SDL_Init(SDL_INIT_VIDEO)) {
+            std::fprintf(stderr, "Could not start SDL: %s\n", SDL_GetError());
+            return 1;
+        }
+    }
+    App app;
+    const bool ready = app.gpu.init(nullptr) && app.gpu.resizeViewport(uint32_t(width), uint32_t(height));
+    if (!ready) std::fprintf(stderr, "Could not create a GPU device: %s\n", SDL_GetError());
+    bool ok = ready && app.open(fromUtf8(paths[0]));
+    if (app.compiling.valid()) {
+        app.compiling.wait();
+        app.pollCompile();
+    }
+    // A missing mesh or texture counts too: the image would be wrong.
+    ok = ok && app.log.find("error: ") == std::string::npos && app.log.find("Compile failed") == std::string::npos;
+    std::fputs(app.log.c_str(), stderr);
+    if (ok) {
+        app.camera.viewProjection(float(width) / float(height), app.params.viewProjection);
+        app.params.deltaTime = 1.0f / 60;
+        for (int i = 0; i < frames; ++i) {
+            if (i > 0) app.params.time += app.params.deltaTime;
+            SDL_GPUCommandBuffer* commands = SDL_AcquireGPUCommandBuffer(app.gpu.device);
+            if (!commands) break;
+            app.gpu.renderScene(commands, app.params, app.scene);
+            SDL_SubmitGPUCommandBuffer(commands);
+            if (i % 8 == 7) SDL_WaitForGPUIdle(app.gpu.device); // do not queue thousands of frames
+        }
+        SDL_Surface* image = app.gpu.readViewport();
+        ok = image && SDL_SavePNG(image, paths[1]);
+        if (!ok) std::fprintf(stderr, "Could not write %s: %s\n", paths[1], SDL_GetError());
+        SDL_DestroySurface(image);
+    }
+    app.gpu.shutdown();
+    SDL_Quit();
+    return ok ? 0 : 1;
+}
+
 } // namespace
 
-// Usage: shady [project.shady | shader.slang]
-//        shady --smoke <output-dir>
 int main(int argc, char** argv) {
-    const bool smoke = argc == 3 && std::strcmp(argv[1], "--smoke") == 0;
+    const std::string option = argc > 1 ? argv[1] : "";
+    if (option == "--help" || option == "-h") {
+        std::fputs(kUsage, stdout);
+        return 0;
+    }
+    if (option == "--render") return renderToFile(argc, argv);
+    const bool smoke = option == "--smoke";
+    if (smoke && argc != 3) return usageError("--smoke needs a folder");
+    if (!smoke && option.starts_with("-")) return usageError("unknown option " + option);
     if (!SDL_Init(SDL_INIT_VIDEO)) return fail("Could not start SDL");
 
     App app;

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <utility>
 
 #define CGLTF_IMPLEMENTATION
 #include <cgltf.h>
@@ -38,13 +39,13 @@ void addGrid(Mesh& mesh, const float (&origin)[3], const float (&u)[3], const fl
         }
 }
 
-Mesh makeSphere() {
-    constexpr uint32_t rings = 16, segments = 32;
+Mesh makeSphere(int subdivision) {
+    const uint32_t rings = 16u << subdivision, segments = 32u << subdivision;
     constexpr float pi = 3.14159265358979f;
     Mesh mesh;
     for (uint32_t y = 0; y <= rings; ++y)
         for (uint32_t x = 0; x <= segments; ++x) {
-            const float s = float(x) / segments, t = float(y) / rings;
+            const float s = float(x) / float(segments), t = float(y) / float(rings);
             const float phi = s * 2 * pi, theta = t * pi;
             const float n[3] = {std::sin(theta) * std::cos(phi), std::cos(theta),
                                 std::sin(theta) * std::sin(phi)};
@@ -54,7 +55,7 @@ Mesh makeSphere() {
     for (uint32_t y = 0; y < rings; ++y)
         for (uint32_t x = 0; x < segments; ++x) {
             const uint32_t a = y * (segments + 1) + x, b = a + 1, c = a + segments + 1, d = c + 1;
-            mesh.indices.insert(mesh.indices.end(), {a, b, d, a, d, c});
+            mesh.indices.insert(mesh.indices.end(), {a, b, d, a, d, c}); // counter-clockwise
         }
     return mesh;
 }
@@ -89,10 +90,13 @@ bool loadFbxOrObj(const std::string& file, Mesh& mesh, std::string& error) {
         // Only the most detailed level of an LOD group.
         const ufbx_node* parent = node->parent;
         if (parent && parent->attrib_type == UFBX_ELEMENT_LOD_GROUP && parent->children[0] != node) continue;
+        const bool mirrored = ufbx_matrix_determinant(&node->geometry_to_world) < 0; // keep faces pointing outward
         const ufbx_matrix normalMatrix = ufbx_matrix_for_normals(&node->geometry_to_world);
         corners.resize(part->max_face_triangles * 3);
         for (const ufbx_face face : part->faces) {
             const uint32_t triangles = ufbx_triangulate_face(corners.data(), corners.size(), part, face);
+            if (mirrored)
+                for (uint32_t t = 0; t < triangles; ++t) std::swap(corners[t * 3 + 1], corners[t * 3 + 2]);
             if (flat.size() + triangles * 3 > kMaxIndices) {
                 error = kTooBig;
                 return false;
@@ -190,6 +194,8 @@ bool loadGltf(const std::string& file, Mesh& mesh, std::string& error) {
             auto index = [&](size_t at) { return uint32_t(base + (part.indices ? cgltf_accessor_read_index(part.indices, at) : at)); };
             for (size_t t = 0; t + 2 < count; t += strip || fan ? 1 : 3)
                 mesh.indices.insert(mesh.indices.end(), {index(fan ? 0 : t), index(t + 1), index(t + 2)});
+            for (size_t t = firstIndex; t < mesh.indices.size(); t += 3) // strips alternate, mirrored nodes invert
+                if ((strip && (t - firstIndex) / 3 % 2 == 1) != (mirrored < 0)) std::swap(mesh.indices[t + 1], mesh.indices[t + 2]);
             if (normals) continue;
             for (size_t t = firstIndex; t < mesh.indices.size(); t += 3) {
                 Vertex* corner[3];
@@ -201,7 +207,7 @@ bool loadGltf(const std::string& file, Mesh& mesh, std::string& error) {
                 }
                 for (int a = 0; a < 3; ++a)
                     for (Vertex* vertex : corner)
-                        vertex->normal[a] += (u[(a + 1) % 3] * w[(a + 2) % 3] - u[(a + 2) % 3] * w[(a + 1) % 3]) * mirrored;
+                        vertex->normal[a] += u[(a + 1) % 3] * w[(a + 2) % 3] - u[(a + 2) % 3] * w[(a + 1) % 3];
             }
         }
     }
@@ -210,21 +216,23 @@ bool loadGltf(const std::string& file, Mesh& mesh, std::string& error) {
 
 } // namespace
 
-Mesh makeMesh(MeshKind kind) {
+Mesh makeMesh(MeshKind kind, int subdivision) {
     constexpr float h = 0.5f;
-    if (kind == MeshKind::Sphere) return makeSphere();
+    subdivision = std::clamp(subdivision, 0, kMaxSubdivision);
+    const uint32_t n = 1u << subdivision;
+    if (kind == MeshKind::Sphere) return makeSphere(subdivision);
     Mesh mesh;
     if (kind == MeshKind::Quad) {
-        addGrid(mesh, {0, 0, 0}, {h, 0, 0}, {0, h, 0}, {0, 0, 1}, 1);
-    } else if (kind == MeshKind::Plane) { // subdivided so vertex displacement is visible
-        addGrid(mesh, {0, 0, 0}, {h, 0, 0}, {0, 0, -h}, {0, 1, 0}, 32);
+        addGrid(mesh, {0, 0, 0}, {h, 0, 0}, {0, h, 0}, {0, 0, 1}, n);
+    } else if (kind == MeshKind::Plane) { // always subdivided, so displacement is visible
+        addGrid(mesh, {0, 0, 0}, {h, 0, 0}, {0, 0, -h}, {0, 1, 0}, 32 * n);
     } else {
-        addGrid(mesh, {0, 0, h}, {h, 0, 0}, {0, h, 0}, {0, 0, 1}, 1);
-        addGrid(mesh, {0, 0, -h}, {-h, 0, 0}, {0, h, 0}, {0, 0, -1}, 1);
-        addGrid(mesh, {h, 0, 0}, {0, 0, -h}, {0, h, 0}, {1, 0, 0}, 1);
-        addGrid(mesh, {-h, 0, 0}, {0, 0, h}, {0, h, 0}, {-1, 0, 0}, 1);
-        addGrid(mesh, {0, h, 0}, {h, 0, 0}, {0, 0, -h}, {0, 1, 0}, 1);
-        addGrid(mesh, {0, -h, 0}, {h, 0, 0}, {0, 0, h}, {0, -1, 0}, 1);
+        addGrid(mesh, {0, 0, h}, {h, 0, 0}, {0, h, 0}, {0, 0, 1}, n);
+        addGrid(mesh, {0, 0, -h}, {-h, 0, 0}, {0, h, 0}, {0, 0, -1}, n);
+        addGrid(mesh, {h, 0, 0}, {0, 0, -h}, {0, h, 0}, {1, 0, 0}, n);
+        addGrid(mesh, {-h, 0, 0}, {0, 0, h}, {0, h, 0}, {-1, 0, 0}, n);
+        addGrid(mesh, {0, h, 0}, {h, 0, 0}, {0, 0, -h}, {0, 1, 0}, n);
+        addGrid(mesh, {0, -h, 0}, {h, 0, 0}, {0, 0, h}, {0, -1, 0}, n);
     }
     return mesh;
 }

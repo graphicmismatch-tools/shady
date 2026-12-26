@@ -188,7 +188,7 @@ void LanguageServer::handle(const std::string& body) {
                 if (section == "slang.predefinedMacros")
                     result += std::string("[") + (compute ? "\"SHADY_STAGE_COMPUTE=1\"," : "") +
                               "\"SHADY_PARAMS_SET=" + std::to_string(space) + "\",\"SHADY_PARAMS_SPACE=space" +
-                              std::to_string(space) + "\",\"SHADY_INSTANCES_IN=t0\",\"SHADY_INSTANCES_OUT=u0\"]";
+                              std::to_string(space) + "\",\"SHADY_INSTANCES_IN=t6\",\"SHADY_INSTANCES_OUT=u0\",\"SHADY_ORDER_IN=t7\",\"SHADY_INSTANCES_BINDING=6\",\"SHADY_ORDER_BINDING=7\",\"SHADY_TEXTURE_SET=0\",\"SHADY_TEXTURE_SPACE=space0\"]";
                 else if (section == "slang.additionalSearchPaths")
                     result += "[" + jsonQuote(utf8(resourcePath("shaders"))) + "]";
                 else

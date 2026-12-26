@@ -11,7 +11,7 @@ to download the tested version, or point the `SLANGC` environment variable at yo
 |---------|--------------|
 | `undefined identifier 'SHADY_...'` | A macro name is misspelled; see [the contract](2-shader-contract.md) |
 | `no function found matching entry point` | An entry point was renamed. The names are fixed |
-| `uses a resource Shady does not bind` | Only `Params`, the instance buffer and `_MainTex` exist |
+| `uses a resource Shady does not bind` | Only `Params`, the instance buffer and [2D textures in slots 0 to 5](2-shader-contract.md#textures) exist |
 | `explicit binding overlap` | Two resources share a slot |
 | `failed to load downstream compiler 'dxc'` | Windows with D3D12: put `dxcompiler.dll` and `dxil.dll` next to `slangc.exe` |
 
@@ -43,8 +43,12 @@ folder together, or load the files again and save.
 
 ## Some instances flicker or stay stuck
 
-The compute stage has to write every instance on every frame. Reading last frame's values from
-`_InstancesOut` does not work; compute everything from `id` and `_Time`.
+The compute stage has to write every instance on every frame. If it uses `previous`, set all of it when
+`c.frame` is 0, and press *Restart*.
+
+## Displacement barely shows, or looks faceted
+
+The mesh has too few vertices. Raise *Subdivision*, or load a denser mesh.
 
 ## The app freezes or loses the GPU
 
@@ -54,7 +58,7 @@ every loop a fixed upper limit.
 ## Exported colors look different
 
 Colors are linear inside `ShadeFragment`. In Unity, set the project to the Linear color space. The
-preview has no tonemapping or post-processing, so turn those off in the engine to compare.
+preview adds no tonemapping or effects of its own, so turn those off in the engine to compare.
 
 ## Choosing the graphics API
 

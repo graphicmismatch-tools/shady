@@ -9,13 +9,8 @@
 
 namespace {
 
-struct Instance { // mirrors ShadyInstance
-    float positionScale[4];
-    float colorExtrude[4];
-};
-static_assert(sizeof(Instance) == 32);
-
 constexpr SDL_GPUTextureFormat kColorFormat = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+constexpr SDL_GPUTextureFormat kSceneFormat = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
 
 } // namespace
 
@@ -47,27 +42,32 @@ bool GpuBackend::init(SDL_Window* targetWindow) {
     SDL_SetPointerProperty(props, SDL_PROP_GPU_DEVICE_CREATE_VULKAN_OPTIONS_POINTER, &vulkan);
     device = SDL_CreateGPUDeviceWithProperties(props);
     SDL_DestroyProperties(props);
-    if (!device || !SDL_ClaimWindowForGPUDevice(device, window)) return false;
+    if (!device || (window && !SDL_ClaimWindowForGPUDevice(device, window))) return false;
 
     const SDL_GPUShaderFormat supported = SDL_GetGPUShaderFormats(device);
     for (auto format : {SDL_GPU_SHADERFORMAT_SPIRV, SDL_GPU_SHADERFORMAT_DXIL, SDL_GPU_SHADERFORMAT_MSL})
         if (supported & format) shaderFormat = format;
 
     if (!SDL_GPUTextureSupportsFormat(device, depthFormat, SDL_GPU_TEXTURETYPE_2D,
-                                      SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET))
+                                      SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER))
         depthFormat = SDL_GPU_TEXTUREFORMAT_D24_UNORM;
-
-    SDL_GPUBufferCreateInfo info{};
-    info.usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
-    info.size = kMaxInstances * sizeof(Instance);
-    instances = SDL_CreateGPUBuffer(device, &info);
 
     SDL_GPUSamplerCreateInfo samplerInfo{};
     samplerInfo.min_filter = samplerInfo.mag_filter = SDL_GPU_FILTER_LINEAR;
     samplerInfo.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_LINEAR;
     samplerInfo.max_lod = 1000;
     sampler = SDL_CreateGPUSampler(device, &samplerInfo); // address modes default to repeat
-    return instances && sampler && createMeshes() && setTexture(nullptr) && resizeViewport(1280, 720);
+    samplerInfo.address_mode_u = samplerInfo.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    clampLinear = SDL_CreateGPUSampler(device, &samplerInfo);
+    samplerInfo.min_filter = samplerInfo.mag_filter = SDL_GPU_FILTER_NEAREST;
+    samplerInfo.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+    clampNearest = SDL_CreateGPUSampler(device, &samplerInfo);
+    white = createTexture(nullptr, false);
+    SDL_GPUBufferCreateInfo orderInfo{};
+    orderInfo.usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
+    orderInfo.size = kMaxInstances * sizeof(uint32_t);
+    order = SDL_CreateGPUBuffer(device, &orderInfo);
+    return order && sampler && clampLinear && clampNearest && white && setSubdivision(0) && resizeViewport(1280, 720);
 }
 
 void GpuBackend::shutdown() {
@@ -76,14 +76,20 @@ void GpuBackend::shutdown() {
     release(active);
     SDL_ReleaseGPUTexture(device, viewport);
     SDL_ReleaseGPUTexture(device, depth);
-    SDL_ReleaseGPUTexture(device, mainTexture);
+    SDL_ReleaseGPUTexture(device, sceneColor);
+    SDL_ReleaseGPUTexture(device, white);
+    for (SDL_GPUTexture* texture : textures) SDL_ReleaseGPUTexture(device, texture);
     SDL_ReleaseGPUSampler(device, sampler);
+    SDL_ReleaseGPUSampler(device, clampLinear);
+    SDL_ReleaseGPUSampler(device, clampNearest);
     SDL_ReleaseGPUBuffer(device, vertices);
     SDL_ReleaseGPUBuffer(device, indices);
     SDL_ReleaseGPUBuffer(device, customVertices);
     SDL_ReleaseGPUBuffer(device, customIndices);
     SDL_ReleaseGPUBuffer(device, instances);
-    SDL_ReleaseWindowFromGPUDevice(device, window);
+    SDL_ReleaseGPUBuffer(device, order);
+    SDL_ReleaseGPUComputePipeline(device, sort);
+    if (window) SDL_ReleaseWindowFromGPUDevice(device, window);
     SDL_DestroyGPUDevice(device);
     device = nullptr;
 }
@@ -92,6 +98,7 @@ void GpuBackend::release(Pipelines& p) { // SDL defers destruction until the GPU
     SDL_ReleaseGPUGraphicsPipeline(device, p.fill);
     SDL_ReleaseGPUGraphicsPipeline(device, p.wireframe);
     SDL_ReleaseGPUComputePipeline(device, p.compute);
+    SDL_ReleaseGPUGraphicsPipeline(device, p.post);
     p = {};
 }
 
@@ -131,16 +138,28 @@ bool GpuBackend::createMeshBuffers(const Mesh& mesh, SDL_GPUBuffer*& newVertices
     return SDL_SubmitGPUCommandBuffer(commands) && ok;
 }
 
-bool GpuBackend::createMeshes() {
+bool GpuBackend::setSubdivision(int level) {
+    if (level == subdivision) return true;
     Mesh all;
+    MeshRange ranges[int(MeshKind::Custom)];
     for (int i = 0; i < int(MeshKind::Custom); ++i) {
-        const Mesh mesh = makeMesh(MeshKind(i));
-        meshes[i] = {uint32_t(mesh.indices.size()), uint32_t(all.indices.size()),
+        const Mesh mesh = makeMesh(MeshKind(i), level);
+        ranges[i] = {uint32_t(mesh.indices.size()), uint32_t(all.indices.size()),
                      int32_t(all.vertices.size())};
         all.vertices.insert(all.vertices.end(), mesh.vertices.begin(), mesh.vertices.end());
         all.indices.insert(all.indices.end(), mesh.indices.begin(), mesh.indices.end());
     }
-    return createMeshBuffers(all, vertices, indices);
+    SDL_GPUBuffer *newVertices = nullptr, *newIndices = nullptr;
+    const bool ok = createMeshBuffers(all, newVertices, newIndices);
+    if (ok) {
+        std::swap(vertices, newVertices);
+        std::swap(indices, newIndices);
+        std::copy(std::begin(ranges), std::end(ranges), meshes);
+        subdivision = level;
+    }
+    SDL_ReleaseGPUBuffer(device, newVertices); // now the old ones, or the failed ones
+    SDL_ReleaseGPUBuffer(device, newIndices);
+    return ok;
 }
 
 bool GpuBackend::setMesh(const Mesh& mesh) {
@@ -156,16 +175,23 @@ bool GpuBackend::setMesh(const Mesh& mesh) {
     return ok;
 }
 
-bool GpuBackend::setTexture(SDL_Surface* image) {
+bool GpuBackend::setTexture(uint32_t slot, SDL_Surface* image, bool linear) {
+    SDL_GPUTexture* texture = image ? createTexture(image, linear) : nullptr;
+    if (image && !texture) return false;
+    SDL_ReleaseGPUTexture(device, std::exchange(textures[slot], texture));
+    return true;
+}
+
+SDL_GPUTexture* GpuBackend::createTexture(SDL_Surface* image, bool linear) {
     SDL_Surface* rgba = image ? SDL_ConvertSurface(image, SDL_PIXELFORMAT_RGBA32)
                               : SDL_CreateSurface(1, 1, SDL_PIXELFORMAT_RGBA32);
-    if (!rgba) return false;
+    if (!rgba) return nullptr;
     if (!image) SDL_FillSurfaceRect(rgba, nullptr, 0xffffffff);
     const uint32_t w = uint32_t(rgba->w), h = uint32_t(rgba->h), row = w * 4;
 
     SDL_GPUTextureCreateInfo info{};
     info.type = SDL_GPU_TEXTURETYPE_2D;
-    info.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB;
+    info.format = linear ? SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB;
     info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET; // target: mipmaps
     info.width = w;
     info.height = h;
@@ -201,9 +227,9 @@ bool GpuBackend::setTexture(SDL_Surface* image) {
     const bool ok = commands && SDL_SubmitGPUCommandBuffer(commands);
     SDL_ReleaseGPUTransferBuffer(device, transfer);
     SDL_DestroySurface(rgba);
-    if (ok) std::swap(mainTexture, texture);
+    if (ok) return texture;
     SDL_ReleaseGPUTexture(device, texture);
-    return ok;
+    return nullptr;
 }
 
 bool GpuBackend::resizeViewport(uint32_t newWidth, uint32_t newHeight) {
@@ -220,39 +246,49 @@ bool GpuBackend::resizeViewport(uint32_t newWidth, uint32_t newHeight) {
     info.format = kColorFormat;
     info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
     SDL_GPUTexture* newColor = SDL_CreateGPUTexture(device, &info);
+    info.format = kSceneFormat;
+    SDL_GPUTexture* newScene = SDL_CreateGPUTexture(device, &info);
     info.format = depthFormat;
-    info.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
+    info.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
     SDL_GPUTexture* newDepth = SDL_CreateGPUTexture(device, &info);
-    if (!newColor || !newDepth) { // keep the old size
+    if (!newColor || !newScene || !newDepth) { // keep the old size
         SDL_ReleaseGPUTexture(device, newColor);
+        SDL_ReleaseGPUTexture(device, newScene);
         SDL_ReleaseGPUTexture(device, newDepth);
         return false;
     }
     SDL_ReleaseGPUTexture(device, viewport);
+    SDL_ReleaseGPUTexture(device, sceneColor);
     SDL_ReleaseGPUTexture(device, depth);
     viewport = newColor;
+    sceneColor = newScene;
     depth = newDepth;
     width = newWidth;
     height = newHeight;
     return true;
 }
 
-bool GpuBackend::setShader(const CompileResult& shader, std::string& error) {
+bool GpuBackend::setShader(const CompileResult& compiled, std::string& error) {
+    if (!compiled.ok) { // its sizes and layout were not checked
+        error = "the shader did not compile";
+        return false;
+    }
     auto createShader = [&](const StageCode& stage, SDL_GPUShaderStage kind) {
         SDL_GPUShaderCreateInfo info{};
         info.code = stage.code.data();
         info.code_size = stage.code.size();
         info.entrypoint = stage.entryPoint.c_str();
-        info.format = shader.format;
+        info.format = compiled.format;
         info.stage = kind;
-        info.num_storage_buffers = kind == SDL_GPU_SHADERSTAGE_VERTEX ? 1 : 0;
-        info.num_samplers = kind == SDL_GPU_SHADERSTAGE_FRAGMENT ? 1 : 0;
+        const bool main = &stage == &compiled.vertex;
+        info.num_storage_buffers = !main ? 0 : compiled.vertexTextures ? 2 : 1;
+        info.num_samplers = kind == SDL_GPU_SHADERSTAGE_FRAGMENT ? kTextureSlots + 2 : main && compiled.vertexTextures ? kTextureSlots : 0;
         info.num_uniform_buffers = 1;
         return SDL_CreateGPUShader(device, &info);
     };
-    SDL_GPUShader* vertex = createShader(shader.vertex, SDL_GPU_SHADERSTAGE_VERTEX);
+    SDL_GPUShader* vertex = createShader(compiled.vertex, SDL_GPU_SHADERSTAGE_VERTEX);
     if (!vertex) error = SDL_GetError();
-    SDL_GPUShader* fragment = createShader(shader.fragment, SDL_GPU_SHADERSTAGE_FRAGMENT);
+    SDL_GPUShader* fragment = createShader(compiled.fragment, SDL_GPU_SHADERSTAGE_FRAGMENT);
     if (!fragment) error = SDL_GetError();
 
     Pipelines next;
@@ -265,17 +301,28 @@ bool GpuBackend::setShader(const CompileResult& shader, std::string& error) {
             {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, offsetof(Vertex, normal)},
             {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, offsetof(Vertex, uv)}};
         SDL_GPUColorTargetDescription target{};
-        target.format = kColorFormat;
+        target.format = compiled.hasPost ? kSceneFormat : kColorFormat;
+        // The viewport stays opaque; alpha only controls blending.
+        // ponytail: without a post pass the target holds sRGB values, so blending looks a little
+        // different from the engines. Always rendering to kSceneFormat would fix that.
+        target.blend_state.enable_color_write_mask = true;
+        target.blend_state.color_write_mask = SDL_GPU_COLORCOMPONENT_R | SDL_GPU_COLORCOMPONENT_G | SDL_GPU_COLORCOMPONENT_B;
+        target.blend_state.enable_blend = blend != Blend::Opaque;
+        target.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
+        target.blend_state.dst_color_blendfactor = blend == Blend::Alpha ? SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA : SDL_GPU_BLENDFACTOR_ONE;
+        target.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+        target.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+        target.blend_state.color_blend_op = target.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
 
         SDL_GPUGraphicsPipelineCreateInfo info{};
         info.vertex_shader = vertex;
         info.fragment_shader = fragment;
         info.vertex_input_state = {&buffer, 1, attributes, 3};
         info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-        info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE; // quads and planes show both sides
+        info.rasterizer_state.cull_mode = cull == Cull::None ? SDL_GPU_CULLMODE_NONE : cull == Cull::Back ? SDL_GPU_CULLMODE_BACK : SDL_GPU_CULLMODE_FRONT;
         info.rasterizer_state.enable_depth_clip = true;
         info.depth_stencil_state.enable_depth_test = true;
-        info.depth_stencil_state.enable_depth_write = true;
+        info.depth_stencil_state.enable_depth_write = blend == Blend::Opaque;
         info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS;
         info.target_info.color_target_descriptions = &target;
         info.target_info.num_color_targets = 1;
@@ -291,34 +338,77 @@ bool GpuBackend::setShader(const CompileResult& shader, std::string& error) {
     SDL_ReleaseGPUShader(device, vertex);
     SDL_ReleaseGPUShader(device, fragment);
 
-    if (next.fill && shader.hasCompute) {
+    if (next.fill && compiled.hasPost) {
+        SDL_GPUShader* screen = createShader(compiled.postVertex, SDL_GPU_SHADERSTAGE_VERTEX);
+        SDL_GPUShader* post = screen ? createShader(compiled.post, SDL_GPU_SHADERSTAGE_FRAGMENT) : nullptr;
+        if (post) {
+            SDL_GPUColorTargetDescription target{};
+            target.format = kColorFormat;
+            SDL_GPUGraphicsPipelineCreateInfo info{};
+            info.vertex_shader = screen;
+            info.fragment_shader = post;
+            info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+            info.target_info.color_target_descriptions = &target;
+            info.target_info.num_color_targets = 1;
+            next.post = SDL_CreateGPUGraphicsPipeline(device, &info);
+        }
+        if (!next.post) error = SDL_GetError();
+        SDL_ReleaseGPUShader(device, screen);
+        SDL_ReleaseGPUShader(device, post);
+    }
+
+    if (next.fill && compiled.hasCompute) {
         SDL_GPUComputePipelineCreateInfo info{};
-        info.code = shader.compute.code.data();
-        info.code_size = shader.compute.code.size();
-        info.entrypoint = shader.compute.entryPoint.c_str();
-        info.format = shader.format;
+        info.code = compiled.compute.code.data();
+        info.code_size = compiled.compute.code.size();
+        info.entrypoint = compiled.compute.entryPoint.c_str();
+        info.format = compiled.format;
+        info.num_samplers = kTextureSlots;
         info.num_readwrite_storage_buffers = 1;
         info.num_uniform_buffers = 1;
-        info.threadcount_x = shader.threads[0];
-        info.threadcount_y = shader.threads[1];
-        info.threadcount_z = shader.threads[2];
+        info.threadcount_x = compiled.threads[0];
+        info.threadcount_y = compiled.threads[1];
+        info.threadcount_z = compiled.threads[2];
         next.compute = SDL_CreateGPUComputePipeline(device, &info);
         if (!next.compute) error = SDL_GetError();
     }
-    if (!next.fill || (shader.hasCompute && !next.compute)) {
+    if (next.fill && compiled.vertexTextures && !sort) {
+        SDL_GPUComputePipelineCreateInfo info{};
+        info.code = compiled.sort.code.data();
+        info.code_size = compiled.sort.code.size();
+        info.entrypoint = compiled.sort.entryPoint.c_str();
+        info.format = compiled.format;
+        info.num_readonly_storage_buffers = info.num_readwrite_storage_buffers = info.num_uniform_buffers = 1;
+        info.threadcount_x = 64;
+        info.threadcount_y = info.threadcount_z = 1;
+        sort = SDL_CreateGPUComputePipeline(device, &info);
+        if (!sort) error = SDL_GetError();
+    }
+    bool ok = next.fill && (!compiled.vertexTextures || sort) && (!compiled.hasCompute || next.compute) && (!compiled.hasPost || next.post);
+    if (ok && (!instances || compiled.instanceStride != shader.instanceStride)) {
+        SDL_GPUBufferCreateInfo info{};
+        info.usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
+        info.size = kMaxInstances * compiled.instanceStride;
+        SDL_GPUBuffer* buffer = SDL_CreateGPUBuffer(device, &info);
+        ok = buffer != nullptr;
+        if (ok) SDL_ReleaseGPUBuffer(device, std::exchange(instances, buffer));
+        else error = SDL_GetError();
+    }
+    if (!ok) {
         release(next);
         return false;
     }
     release(active);
     active = next;
-    threadsX = std::max(1u, shader.threads[0]);
-    fields = shader.fields;
-    paramsSize = shader.paramsSize;
+    threadsX = std::max(1u, compiled.threads[0]);
+    if (&compiled != &shader) shader = compiled;
+    frame = gridCount = 0;
     return true;
 }
 
 bool isBuiltinParam(const std::string& name) {
-    for (const char* builtin : {"_ViewProjection", "_BaseColor", "_Time", "_Scale", "_InstanceSpread", "_ExtrudeAmount", "_InstanceCount"})
+    for (const char* builtin : {"_ViewProjection", "_BaseColor", "_Time", "_Scale", "_InstanceSpread", "_ExtrudeAmount", "_InstanceCount",
+                                "_Frame", "_DeltaTime", "_CameraPosition", "_DepthParams", "_ViewportSize"})
         if (name == builtin) return true;
     return false;
 }
@@ -326,8 +416,12 @@ bool isBuiltinParam(const std::string& name) {
 float srgbToLinear(float c) { return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f); }
 
 std::vector<uint8_t> GpuBackend::packParams(const ShaderParams& params, uint32_t instanceCount) const {
-    std::vector<uint8_t> block(std::max(16u, (paramsSize + 15) / 16 * 16));
-    for (const ShaderField& field : fields) {
+    std::vector<uint8_t> block(std::max(16u, (shader.paramsSize + 15) / 16 * 16));
+    // Column-major m = projection * view with a rigid view, so the last row is -viewDirection and distance.
+    const float* m = params.viewProjection;
+    const float back[3] = {-m[3], -m[7], -m[11]};
+    const float depthA = m[2] * back[0] + m[6] * back[1] + m[10] * back[2], depthB = m[14] + m[15] * depthA;
+    for (const ShaderField& field : shader.fields) {
         if (field.type == ShaderField::Matrix) {
             std::memcpy(block.data() + field.offset, params.viewProjection, sizeof params.viewProjection);
             continue;
@@ -339,6 +433,11 @@ std::vector<uint8_t> GpuBackend::packParams(const ShaderParams& params, uint32_t
         else if (field.name == "_InstanceSpread") value[0] = params.instanceSpread;
         else if (field.name == "_ExtrudeAmount") value[0] = params.extrudeAmount;
         else if (field.name == "_InstanceCount") value[0] = float(instanceCount);
+        else if (field.name == "_Frame") value[0] = float(frame);
+        else if (field.name == "_DeltaTime") value[0] = params.deltaTime;
+        else if (field.name == "_CameraPosition") value = {back[0] * m[15], back[1] * m[15], back[2] * m[15]};
+        else if (field.name == "_DepthParams") value = {depthA, depthB};
+        else if (field.name == "_ViewportSize") value = {float(width), float(height)};
         else value = params.value(field);
         if (field.color || field.name == "_BaseColor")
             for (size_t i = 0; i < 3; ++i) value[i] = srgbToLinear(value[i]);
@@ -356,40 +455,97 @@ std::vector<uint8_t> GpuBackend::packParams(const ShaderParams& params, uint32_t
     return block;
 }
 
+void GpuBackend::sortInstances(SDL_GPUCommandBuffer* commands, const float (&forward)[3], uint32_t count, bool byDistance) {
+    struct { // mirrors the cbuffer in sort.slang
+        float forward[4];
+        uint32_t count, stride, block, flip;
+    } step{{forward[0], forward[1], forward[2], 0}, count, shader.instanceStride / 16, 0, 0};
+    auto run = [&](uint32_t block, bool flip, uint32_t threads) {
+        step.block = block;
+        step.flip = flip;
+        SDL_PushGPUComputeUniformData(commands, 0, &step, sizeof step);
+        SDL_GPUStorageBufferReadWriteBinding binding{};
+        binding.buffer = order;
+        SDL_GPUComputePass* pass = SDL_BeginGPUComputePass(commands, nullptr, 0, &binding, 1); // one each, to synchronize
+        SDL_BindGPUComputePipeline(pass, sort);
+        SDL_BindGPUComputeStorageBuffers(pass, 0, &instances, 1);
+        SDL_DispatchGPUCompute(pass, (threads + 63) / 64, 1, 1);
+        SDL_EndGPUComputePass(pass);
+    };
+    run(0, false, count);
+    if (!byDistance) return;
+    const uint32_t size = std::bit_ceil(count);
+    for (uint32_t block = 2; block <= size; block *= 2) {
+        run(block, true, size / 2);
+        for (uint32_t smaller = block / 2; smaller >= 2; smaller /= 2) run(smaller, false, size / 2);
+    }
+}
+
 void GpuBackend::renderScene(SDL_GPUCommandBuffer* commands, const ShaderParams& params,
                              const SceneOptions& options) {
+    if (options.blend != blend || options.cull != cull) { // if this fails, the old ones stay
+        blend = options.blend;
+        cull = options.cull;
+        const uint32_t keep = frame;
+        std::string error;
+        setShader(shader, error);
+        frame = keep;
+    }
+    setSubdivision(options.subdivision);
     const uint32_t count = std::clamp(params.instanceCount, 1u, kMaxInstances);
+    if (std::exchange(lastCount, count) != count) frame = 0; // the added ones have no previous state
     const std::vector<uint8_t> uniforms = packParams(params, count);
+
+    SDL_GPUTextureSamplerBinding samplers[kTextureSlots + 2];
+    for (uint32_t i = 0; i < kTextureSlots + 2; ++i)
+        samplers[i] = {i < kTextureSlots && textures[i] ? textures[i] : white, sampler};
 
     if (options.runCompute && active.compute) {
         SDL_PushGPUComputeUniformData(commands, 0, uniforms.data(), uint32_t(uniforms.size()));
         SDL_GPUStorageBufferReadWriteBinding binding{};
         binding.buffer = instances;
-        binding.cycle = true;
+        binding.cycle = false; // keeps last frame's values for the shader to read
         SDL_GPUComputePass* pass = SDL_BeginGPUComputePass(commands, nullptr, 0, &binding, 1);
         SDL_BindGPUComputePipeline(pass, active.compute);
+        SDL_BindGPUComputeSamplers(pass, 0, samplers, kTextureSlots);
         SDL_DispatchGPUCompute(pass, (count + threadsX - 1) / threadsX, 1, 1);
         SDL_EndGPUComputePass(pass);
         gridCount = 0;
-    } else if (gridCount != count || gridSpread != params.instanceSpread ||
-               gridExtrude != params.extrudeAmount) {
-        std::vector<Instance> grid(count);
+        ++frame;
+    } else if (instances && (gridCount != count || gridSpread != params.instanceSpread ||
+               gridExtrude != params.extrudeAmount)) {
+        const uint32_t stride = shader.instanceStride / 4;
+        std::vector<float> grid(size_t(count) * stride);
         const uint32_t side = uint32_t(std::ceil(std::sqrt(double(count))));
         const float center = 0.5f * float(side - 1);
-        for (uint32_t i = 0; i < count; ++i)
-            grid[i] = {{(float(i % side) - center) * params.instanceSpread, 0,
-                        (float(i / side) - center) * params.instanceSpread, 1},
-                       {1, 1, 1, params.extrudeAmount}};
-        if (upload(commands, instances, grid.data(), uint32_t(grid.size() * sizeof(Instance)), true)) {
+        for (uint32_t i = 0; i < count; ++i) {
+            const float instance[] = {(float(i % side) - center) * params.instanceSpread, 0,
+                                      (float(i / side) - center) * params.instanceSpread, 1,
+                                      1, 1, 1, params.extrudeAmount};
+            std::copy_n(instance, 8, grid.begin() + ptrdiff_t(i) * stride);
+        }
+        frame = 0;
+        if (upload(commands, instances, grid.data(), uint32_t(grid.size() * sizeof(float)), true)) {
             gridCount = count;
             gridSpread = params.instanceSpread;
             gridExtrude = params.extrudeAmount;
         }
     }
 
+    // Adding light gives the same result in any order.
+    const bool byDistance = blend == Blend::Alpha;
+    if (active.fill && shader.vertexTextures && (byDistance || sorted)) {
+        const float forward[3] = {params.viewProjection[3], params.viewProjection[7], params.viewProjection[11]};
+        sortInstances(commands, forward, byDistance ? count : kMaxInstances, byDistance);
+        sorted = byDistance;
+    }
+
     SDL_GPUColorTargetInfo color{};
-    color.texture = viewport;
+    color.texture = active.post ? sceneColor : viewport;
     color.clear_color = options.clearColor;
+    if (active.post)
+        for (float* channel : {&color.clear_color.r, &color.clear_color.g, &color.clear_color.b}) *channel = srgbToLinear(*channel);
+    color.clear_color.a = 1;
     color.load_op = SDL_GPU_LOADOP_CLEAR;
     color.store_op = SDL_GPU_STOREOP_STORE;
     color.cycle = true;
@@ -397,7 +553,7 @@ void GpuBackend::renderScene(SDL_GPUCommandBuffer* commands, const ShaderParams&
     depthTarget.texture = depth;
     depthTarget.clear_depth = 1;
     depthTarget.load_op = SDL_GPU_LOADOP_CLEAR;
-    depthTarget.store_op = SDL_GPU_STOREOP_DONT_CARE;
+    depthTarget.store_op = active.post ? SDL_GPU_STOREOP_STORE : SDL_GPU_STOREOP_DONT_CARE;
     depthTarget.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
     depthTarget.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
     depthTarget.cycle = true;
@@ -413,12 +569,26 @@ void GpuBackend::renderScene(SDL_GPUCommandBuffer* commands, const ShaderParams&
         const SDL_GPUBufferBinding indexBinding{custom ? customIndices : indices, 0};
         SDL_BindGPUVertexBuffers(pass, 0, &vertexBinding, 1);
         SDL_BindGPUIndexBuffer(pass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_32BIT);
-        SDL_BindGPUVertexStorageBuffers(pass, 0, &instances, 1);
-        const SDL_GPUTextureSamplerBinding textureBinding{mainTexture, sampler};
-        SDL_BindGPUFragmentSamplers(pass, 0, &textureBinding, 1);
+        SDL_GPUBuffer* const storage[] = {instances, order};
+        SDL_BindGPUVertexStorageBuffers(pass, 0, storage, shader.vertexTextures ? 2 : 1);
+        if (shader.vertexTextures) SDL_BindGPUVertexSamplers(pass, 0, samplers, kTextureSlots);
+        SDL_BindGPUFragmentSamplers(pass, 0, samplers, kTextureSlots + 2);
         SDL_DrawGPUIndexedPrimitives(pass, mesh.indexCount, count, mesh.firstIndex,
                                      mesh.vertexOffset, 0);
     }
+    SDL_EndGPURenderPass(pass);
+    if (!active.post) return;
+
+    samplers[kTextureSlots] = {sceneColor, clampLinear};
+    samplers[kTextureSlots + 1] = {depth, clampNearest};
+    color.texture = viewport;
+    color.load_op = SDL_GPU_LOADOP_DONT_CARE;
+    pass = SDL_BeginGPURenderPass(commands, &color, 1, nullptr);
+    SDL_PushGPUVertexUniformData(commands, 0, uniforms.data(), uint32_t(uniforms.size()));
+    SDL_PushGPUFragmentUniformData(commands, 0, uniforms.data(), uint32_t(uniforms.size()));
+    SDL_BindGPUGraphicsPipeline(pass, active.post);
+    SDL_BindGPUFragmentSamplers(pass, 0, samplers, kTextureSlots + 2);
+    SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
     SDL_EndGPURenderPass(pass);
 }
 

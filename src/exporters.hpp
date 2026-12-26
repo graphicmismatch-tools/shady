@@ -19,4 +19,4 @@ std::string exportName(const std::filesystem::path& shaderFile);
 // Existing files in that folder are overwritten.
 ExportResult exportShader(ExportTarget target, const std::string& source,
                           const std::filesystem::path& shaderFile, const ShaderParams& params,
-                          const std::filesystem::path& outRoot);
+                          const SceneOptions& scene, const std::filesystem::path& outRoot);

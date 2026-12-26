@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <fstream>
 #include <iterator>
+#include <utility>
 
 namespace fs = std::filesystem;
 
@@ -49,6 +50,23 @@ int runSmokeTest(GpuBackend& gpu, const fs::path& outDir) {
         return covered;
     };
 
+    // The tests below change a copy of the default shader. If that no longer contains the text they
+    // look for, this reports it, and the test goes on with the unchanged copy.
+    enum Edit { Before, After, Instead };
+    auto edit = [&](std::string& text, const std::string& find, const std::string& with, Edit how = Before) {
+        const size_t at = text.find(find);
+        if (at == std::string::npos) return check(false, ("default.slang still contains: " + find).c_str());
+        text.replace(how == After ? at + find.size() : at, how == Instead ? find.size() : 0, with);
+    };
+    auto centerPixel = [&](const char* name) {
+        draw(name);
+        SDL_Surface* shot = SDL_LoadSurface((outDir / name).string().c_str());
+        Uint8 rgb[3] = {};
+        if (shot) SDL_ReadSurfacePixel(shot, shot->w / 2, shot->h / 2, &rgb[0], &rgb[1], &rgb[2], nullptr);
+        SDL_DestroySurface(shot);
+        return std::array<int, 3>{rgb[0], rgb[1], rgb[2]};
+    };
+
     CompileResult good = compileShader(source, file, gpu.shaderFormat);
     if (!good.log.empty()) std::printf("%s\n", good.log.c_str());
     check(good.ok && good.hasCompute, "default shader compiles");
@@ -66,17 +84,13 @@ int runSmokeTest(GpuBackend& gpu, const fs::path& outDir) {
     // Red texture on white instances: every lit pixel must lose its green and blue.
     SDL_Surface* red = SDL_CreateSurface(4, 4, SDL_PIXELFORMAT_RGBA32);
     SDL_FillSurfaceRect(red, nullptr, SDL_MapSurfaceRGBA(red, 255, 0, 0, 255));
-    check(gpu.setTexture(red), "texture uploads");
+    check(gpu.setTexture(0, red), "texture uploads");
     SDL_DestroySurface(red);
     options.runCompute = false;
-    draw("texture.bmp");
-    SDL_Surface* image = SDL_LoadSurface((outDir / "texture.bmp").string().c_str());
-    Uint8 r = 0, g = 0, b = 0;
-    if (image) SDL_ReadSurfacePixel(image, image->w / 2, image->h / 2, &r, &g, &b, nullptr);
-    SDL_DestroySurface(image);
+    const auto [r, g, b] = centerPixel("texture.bmp");
     std::printf("      center pixel %d %d %d\n", r, g, b);
     check(r > 100 && g == 0 && b == 0, "_MainTex is sampled");
-    gpu.setTexture(nullptr);
+    gpu.setTexture(0, nullptr);
     options.runCompute = true;
 
     params.instanceCount = GpuBackend::kMaxInstances;
@@ -91,46 +105,34 @@ int runSmokeTest(GpuBackend& gpu, const fs::path& outDir) {
     check(draw("after_error.bmp") == filled, "last good pipelines keep rendering");
 
     std::string noCompute = source;
-    const size_t at = noCompute.find("#ifdef SHADY_STAGE_COMPUTE");
-    const size_t otherwise = noCompute.find("#else", at);
-    noCompute.erase(at, otherwise + 5 - at);
-    noCompute.erase(noCompute.rfind("#endif"), 6);
+    edit(noCompute, "void computeMain(", "void unused(", Instead);
+    edit(noCompute, "[shader(\"compute\")]", "", Instead);
+    edit(noCompute, "[numthreads(64, 1, 1)]", "", Instead);
     const CompileResult graphicsOnly = compileShader(noCompute, file, gpu.shaderFormat);
     check(graphicsOnly.ok && !graphicsOnly.hasCompute && gpu.setShader(graphicsOnly, error),
           "shader without a compute stage works");
 
     if (gpu.shaderFormat == SDL_GPU_SHADERFORMAT_SPIRV) {
         std::string extra = source;
-        extra.replace(extra.find("float4 color = ShadeFragment"), 0, "if (extraBuffer[0] > 0.0) discard;\n    ");
-        extra.insert(extra.find("[shader(\"fragment\")]"),
-                     "[[vk::binding(3, 2)]] StructuredBuffer<float> extraBuffer;\n");
+        edit(extra, "float4 color = ShadeFragment", "if (extraBuffer[0] > 0.0) discard;\n    ");
+        edit(extra, "[shader(\"fragment\")]", "[[vk::binding(3, 2)]] StructuredBuffer<float> extraBuffer;\n");
         check(!compileShader(extra, file, gpu.shaderFormat).ok, "unbound resources are rejected");
     }
 
     // Every parameter type, with offsets that differ between the graphics APIs. The fragment is
     // red only if each one arrives with exactly the expected value.
     std::string custom = source;
-    custom.insert(custom.find("    float _Ambient;"),
-                  "    float3 _Tint; // @param 1, 0, 0 color\n    bool _On; // @param true\n    int _Steps; // @param -3 range(-5, 5)\n"
-                  "    float2 _Offset; // @param 0.25, 4\n    uint _Mask; // @param 7\n    float4 _Fill; // @param 0.5\n");
-    const std::string plain = "    return float4(albedo * lerp(_Ambient, 1.0, diffuse), 1.0);";
-    custom.replace(custom.find(plain), plain.size(),
-                   "    bool good = _On && _Steps == -3 && _Offset.x == 0.25 && _Offset.y == 4.0 && _Mask == 7u && _Fill.w == 0.5 && albedo.b > 0.0;\n"
-                   "    return float4(good ? _Tint : float3(0.0, 1.0, 0.0), 1.0);");
-    const std::string done = "    return result;"; // no blue unless the compute stage sees them too
-    custom.insert(custom.find(done),
-                  "    if (!(_On && _Steps == -3 && _Offset.y == 4.0 && _Mask == 7u && _Fill.w == 0.5)) result.colorExtrude.z = 0.0;\n");
+    edit(custom, "    float _Ambient;",
+         "    float3 _Tint; // @param 1, 0, 0 color\n    bool _On; // @param true\n    int _Steps; // @param -3 range(-5, 5)\n"
+         "    float2 _Offset; // @param 0.25, 4\n    uint _Mask; // @param 7\n    float4 _Fill; // @param 0.5\n");
+    edit(custom, "    return float4(s.albedo * lerp(_Ambient, 1.0, diffuse), 1.0);",
+         "    bool good = _On && _Steps == -3 && _Offset.x == 0.25 && _Offset.y == 4.0 && _Mask == 7u && _Fill.w == 0.5 && s.albedo.b > 0.0;\n"
+         "    return float4(good ? _Tint : float3(0.0, 1.0, 0.0), 1.0);", Instead);
+    edit(custom, "    return result;", // no blue unless the compute stage sees them too
+         "    if (!(_On && _Steps == -3 && _Offset.y == 4.0 && _Mask == 7u && _Fill.w == 0.5)) result.colorExtrude.z = 0.0;\n");
     const CompileResult withParams = compileShader(custom, file, gpu.shaderFormat);
     if (!withParams.log.empty()) std::printf("%s\n", withParams.log.c_str());
     check(withParams.ok && gpu.setShader(withParams, error), "shader with custom parameters compiles");
-    auto centerPixel = [&](const char* name) {
-        draw(name);
-        SDL_Surface* shot = SDL_LoadSurface((outDir / name).string().c_str());
-        Uint8 rgb[3] = {};
-        if (shot) SDL_ReadSurfacePixel(shot, shot->w / 2, shot->h / 2, &rgb[0], &rgb[1], &rgb[2], nullptr);
-        SDL_DestroySurface(shot);
-        return std::array<int, 3>{rgb[0], rgb[1], rgb[2]};
-    };
     params.instanceCount = 1;
     check(centerPixel("parameters.bmp") == std::array{255, 0, 0}, "custom parameters reach every stage");
     params.custom["_Steps"] = {2};
@@ -141,9 +143,157 @@ int runSmokeTest(GpuBackend& gpu, const fs::path& outDir) {
         if (!isBuiltinParam(field.name)) params.fields.push_back(field);
     check(params.fields.size() == 7 && params.fields[0].color && params.fields[2].min == -5 && params.fields[5].initial[3] == 0.5f,
           "@param comments are read");
-    const auto exportWithParams = [&](ExportTarget target) { return exportShader(target, custom, outDir / "params_all.slang", params, outDir / "out").ok; };
+    const auto exportWithParams = [&](ExportTarget target) { return exportShader(target, custom, outDir / "params_all.slang", params, options, outDir / "out").ok; };
     check(exportWithParams(ExportTarget::Unity) && exportWithParams(ExportTarget::Unreal) && exportWithParams(ExportTarget::Godot),
           "export with custom parameters");
+
+    // What reaches the functions. Each test paints the center red when its condition holds.
+    auto paints = [&](const char* name, const std::string& condition, const std::string& extra, auto&& change) {
+        std::string text = source;
+        edit(text, "    return float4(s.albedo * lerp(_Ambient, 1.0, diffuse), 1.0);",
+             "    return float4(" + condition + " ? float3(1.0, 0.0, 0.0) : float3(0.0, 1.0, 0.0), 1.0);", Instead);
+        edit(text, "// @portable-end", extra);
+        change(text);
+        const CompileResult result = compileShader(text, file, gpu.shaderFormat);
+        if (!result.log.empty()) std::printf("%s\n", result.log.c_str());
+        return result.ok && gpu.setShader(result, error) && centerPixel((std::string(name) + ".bmp").c_str()) == std::array{255, 0, 0};
+    };
+    const auto nothing = [](std::string&) {};
+    params.fields.clear();
+    options.runCompute = false; // instance 0 sits at the origin with scale 1
+    params.extrudeAmount = 0;
+    params.instanceCount = 1;
+    options.mesh = MeshKind::Sphere;
+    check(paints("inputs", "(abs(length(s.position) - 0.5) < 0.01 && length(s.position - s.objectPosition) < 0.0001 && "
+                           "dot(s.view, normalize(s.normal)) > 0.9 && s.id == 0u && s.uv.x > 0.0)", "", nothing), "shading gets positions, view and id");
+    check(paints("normals", "(normalize(s.normal).y > 0.9 && normalize(s.normal).x < -0.2)", "",
+                 [&](std::string& text) { // tilts a plane, so its normal has to tilt as well
+                     options.mesh = MeshKind::Plane;
+                     edit(text, "    return v.position + v.normal * v.extrude;", "    return v.position + float3(0.0, v.position.x * 0.3, 0.0);", Instead);
+                 }), "normals follow the displacement");
+    options.mesh = MeshKind::Cube;
+
+    SDL_Surface* gray = SDL_CreateSurface(4, 4, SDL_PIXELFORMAT_RGBA32);
+    SDL_FillSurfaceRect(gray, nullptr, SDL_MapSurfaceRGBA(gray, 128, 128, 128, 255));
+    check(gpu.setTexture(1, gray, false) && gpu.setTexture(5, gray, true) &&
+              paints("textures", "(abs(SampleA(s.uv).r - 0.216) < 0.01 && abs(SampleB(s.uv).r - 0.502) < 0.01)", "",
+                     [&](std::string& text) { edit(text, "SHADY_TEXTURE(Main, 0)", "\nSHADY_TEXTURE(A, 1)\nSHADY_TEXTURE(B, 5) // @param linear", After); }),
+          "extra textures, sRGB and linear");
+    gpu.setTexture(1, nullptr);
+    gpu.setTexture(5, nullptr);
+    SDL_DestroySurface(gray);
+
+    // The state member counts frames, and has to survive from one frame to the next.
+    options.runCompute = true;
+    std::string counting = source;
+    edit(counting, "    // Add float4 members here", "    float4 state;\n");
+    edit(counting, "    return result;", "    result.state = c.frame == 0u ? float4(1.0, 0.0, 0.0, 0.0) : previous.state + 1.0;\n"
+                                         "    result.colorExtrude = result.state.x == float(c.frame + 1u) ? float4(1.0, 1.0, 1.0, 0.0) : float4(0.0, 0.0, 0.0, 0.0);\n"
+                                         "    if (result.state.x < 4.0) result.colorExtrude.y = 0.0;\n");
+    edit(counting, "lerp(_Ambient, 1.0, diffuse)", "1.0", Instead);
+    const CompileResult counts = compileShader(counting, file, gpu.shaderFormat);
+    if (!counts.log.empty()) std::printf("%s\n", counts.log.c_str());
+    check(counts.ok && counts.instanceStride == 48 && gpu.setShader(counts, error), "ShadyInstance can be extended");
+    std::array<int, 3> frames[5];
+    for (int i = 0; i < 5; ++i) {
+        if (i == 4) gpu.restart();
+        frames[i] = centerPixel("state.bmp");
+    }
+    const std::array early{255, 0, 255}, late{255, 255, 255};
+    check(frames[0] == early && frames[2] == early && frames[3] == late, "compute reads the previous frame");
+    check(frames[4] == early, "restart clears the state");
+
+    // Post: the background is far away and the cube in the middle about 30 units.
+    check(paints("post", "true", "float3 PostProcess(float2 uv, float2 texel, float time)\n{\n"
+                 "    bool cube = SceneDepth(uv) > 28.0 && SceneDepth(uv) < 31.0 && SceneColor(uv).r > 0.99 && abs(texel.x * 1280.0 - 1.0) < 0.01;\n"
+                 "    bool sky = SceneDepth(uv) > 1000.0 && SceneColor(uv).b < 0.01;\n"
+                 "    return cube ? float3(1.0, 0.0, 0.0) : sky ? float3(0.0, 0.0, 1.0) : float3(0.0, 1.0, 0.0);\n}\n", nothing), "post pass reads color and depth");
+    SDL_Surface* post = SDL_LoadSurface((outDir / "post.bmp").string().c_str());
+    Uint8 corner[3] = {};
+    if (post) SDL_ReadSurfacePixel(post, 3, 3, &corner[0], &corner[1], &corner[2], nullptr);
+    SDL_DestroySurface(post);
+    check(corner[0] == 0 && corner[1] == 0 && corner[2] == 255, "post pass covers the background");
+
+    // Blending: half of white over a black background, in the preview's sRGB values.
+    options.runCompute = false;
+    options.mesh = MeshKind::Quad;
+    const SDL_FColor background = std::exchange(options.clearColor, SDL_FColor{0, 0, 0, 1});
+    std::string glass = source;
+    edit(glass, "    return float4(s.albedo * lerp(_Ambient, 1.0, diffuse), 1.0);", "    return float4(1.0, 1.0, 1.0, 0.5);", Instead);
+    const CompileResult half = compileShader(glass, file, gpu.shaderFormat);
+    check(half.ok && gpu.setShader(half, error) && centerPixel("opaque.bmp") == std::array{255, 255, 255}, "alpha is ignored when opaque");
+    options.blend = Blend::Alpha;
+    const int blended = centerPixel("alpha.bmp")[0];
+    options.clearColor = {0.25f, 0.25f, 0.25f, 1};
+    options.blend = Blend::Additive;
+    const int added = centerPixel("additive.bmp")[0];
+    check(std::abs(blended - 128) <= 1 && std::abs(added - 191) <= 2, "alpha and additive blending");
+    options.blend = Blend::Opaque;
+    options.clearColor = background;
+
+    // Every stage reads a texture: the quad is only red if the vertex and compute stage saw it.
+    SDL_Surface* gray2 = SDL_CreateSurface(4, 4, SDL_PIXELFORMAT_RGBA32);
+    SDL_FillSurfaceRect(gray2, nullptr, SDL_MapSurfaceRGBA(gray2, 128, 128, 128, 255));
+    gpu.setTexture(1, gray2, true);
+    SDL_DestroySurface(gray2);
+    options.runCompute = true;
+    check(paints("texture_stages", "(abs(s.albedo.g - 0.502) < 0.01 && length(s.position - s.objectPosition) < 0.01)", "", [&](std::string& text) {
+              edit(text, "SHADY_TEXTURE(Main, 0)", "\nSHADY_TEXTURE(Data, 1) // @param linear", After);
+              edit(text, "    return result;", "    result.positionScale = float4(0.0, 0.0, 0.0, 1.0);\n    result.colorExtrude = SampleData(float2(0.5, 0.5));\n");
+              edit(text, "    return v.position + v.normal * v.extrude;", "    return v.position * (SampleData(v.uv).r + 0.498);", Instead);
+          }), "vertex and compute read textures");
+    gpu.setTexture(1, nullptr);
+
+    // 1000 half transparent layers in scrambled order. Drawn from far to near, the nearest one
+    // makes up half of the color, the next a quarter; here those are red and green.
+    std::string layers = source;
+    edit(layers, "    return float4(s.albedo * lerp(_Ambient, 1.0, diffuse), 1.0);", "    return float4(s.albedo, 0.5);", Instead);
+    edit(layers, "    return result;",
+         "    uint place = (c.id * 7u) % c.count; // each depth once, 0 is the nearest\n"
+         "    result.positionScale = float4(normalize(_CameraPosition) * (5.0 - float(place) * 0.01), 10.0);\n"
+         "    result.colorExtrude = place == 0u ? float4(1.0, 0.0, 0.0, 0.0) : place == 1u ? float4(0.0, 1.0, 0.0, 0.0) : float4(0.0, 0.0, 0.0, 0.0);\n");
+    const CompileResult stack = compileShader(layers, file, gpu.shaderFormat);
+    if (!stack.log.empty()) std::printf("%s\n", stack.log.c_str());
+    bool inOrder = stack.ok && gpu.setShader(stack, error);
+    for (uint32_t count : {1000u, 64u, 3u, 1u}) {
+        params.instanceCount = count;
+        options.blend = Blend::Alpha;
+        options.clearColor = {0, 0, 0, 1};
+        const auto [r2, g2, b2] = centerPixel("sorted.bmp");
+        inOrder = inOrder && std::abs(r2 - 128) <= 1 && std::abs(g2 - (count > 1 ? 64 : 0)) <= 1 && b2 == 0;
+        options.blend = Blend::Opaque;
+        inOrder = inOrder && centerPixel("unsorted.bmp") == std::array{255, 0, 0};
+    }
+    check(inOrder, "blended instances are drawn from far to near");
+    options.clearColor = background;
+    options.runCompute = false;
+    params.instanceCount = 1;
+
+    // Closed meshes look the same without their back faces, and different without their front ones.
+    gpu.setShader(good, error);
+    bool culls = true;
+    for (int level : {0, 2}) {
+        options.subdivision = level;
+        for (MeshKind kind : {MeshKind::Cube, MeshKind::Sphere}) {
+            options.mesh = kind;
+            std::array<int, 3> pixel[3];
+            int covered[3];
+            for (int i = 0; i < 3; ++i) {
+                options.cull = Cull(i);
+                pixel[i] = centerPixel("cull.bmp");
+                covered[i] = draw("cull.bmp");
+            }
+            culls = culls && pixel[0] == pixel[1] && pixel[0] != pixel[2] && covered[0] == covered[1];
+        }
+    }
+    options.cull = Cull::None;
+    check(culls, "face culling");
+    check(makeMesh(MeshKind::Cube, 3).indices.size() == 6 * 64 * 6 && makeMesh(MeshKind::Plane, 0).indices.size() == 32 * 32 * 6 &&
+              gpu.triangles(MeshKind::Cube) == 6 * 16 * 2, "built-in meshes subdivide");
+    options.subdivision = 0;
+    options.mesh = MeshKind::Cube;
+    params.extrudeAmount = 0.15f;
+    params.instanceCount = 1000;
 
     // The same 20 unit quad, without normals, in every mesh format. The glTF one is 10 units
     // and scaled by its node. Fitted, all of them span 1 unit.
@@ -188,6 +338,13 @@ Connections: {
     };
     check(load("quad.gltf", gltf(R"({"scale":[2,2,2],"children":[1]},{"mesh":0})", 4), false) && isQuad(20) &&
               load("quad.gltf", gltf(R"({"mesh":0})", 4), true) && isQuad(1), "glTF loads");
+    // Mirroring in X leaves the front of the quad at +Z, so the triangles have to turn around.
+    bool front = load("mirrored.gltf", gltf(R"({"mesh":0,"scale":[-1,1,1]})", 4), true) && mesh.vertices[0].normal[2] > 0.999f;
+    for (size_t t = 0; front && t < mesh.indices.size(); t += 3) {
+        const float *p = mesh.vertices[mesh.indices[t]].position, *q = mesh.vertices[mesh.indices[t + 1]].position, *r = mesh.vertices[mesh.indices[t + 2]].position;
+        front = (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]) > 0;
+    }
+    check(front, "mirrored meshes keep their front");
     // Damaged files: bad indices, a node cycle, an accessor past its buffer, truncated and empty files.
     bool rejected = !load("bad.gltf", gltf(R"({"children":[1]},{"children":[0],"mesh":0})", 4), true) && !load("bad.gltf", gltf(R"({"mesh":0})", 400), true) &&
                     !load("bad.gltf", gltf(R"({"mesh":0})", 2), true) && !load("bad.gltf", gltf(R"({"mesh":7})", 4), true);
@@ -215,11 +372,16 @@ Connections: {
     project.scene.mesh = MeshKind::Custom;
     project.camera.pitch = 0.123456789f;
     project.fitMesh = false;
+    project.textures = {{"_MainTex", outDir / "p" / "a.png"}, {"_NoiseTex", outDir / "n.png"}};
+    project.scene.subdivision = 3;
+    project.scene.blend = Blend::Additive;
+    project.scene.cull = Cull::Back;
     const std::string saved = writeProject(project, outDir / "p");
     Project loaded;
     check(readProject(saved, outDir / "p", loaded, error) && writeProject(loaded, outDir / "p") == saved &&
               loaded.shader == project.shader && loaded.mesh == project.mesh && loaded.params.scale == project.params.scale &&
-              loaded.params.custom == project.params.custom && !loaded.fitMesh, "project survives saving and loading");
+              loaded.params.custom == project.params.custom && !loaded.fitMesh &&
+              loaded.textures == project.textures && loaded.scene.subdivision == 3 && loaded.scene.blend == Blend::Additive && loaded.scene.cull == Cull::Back, "project survives saving and loading");
     check(saved.find("../models/m.obj") != std::string::npos, "project paths are relative");
     check(!readProject("{}", outDir, loaded, error) && !readProject("", outDir, loaded, error) &&
               !readProject(R"({"shady": 2, "shader": "a"})", outDir, loaded, error), "other files are not projects");
@@ -238,12 +400,26 @@ Connections: {
     for (const ShaderField& field : good.fields)
         if (!isBuiltinParam(field.name)) params.fields.push_back(field);
     for (auto target : {ExportTarget::Unity, ExportTarget::Unreal, ExportTarget::Godot}) {
-        const ExportResult result = exportShader(target, source, file, params, outDir / "out");
+        const ExportResult result = exportShader(target, source, file, params, options, outDir / "out");
         std::printf("      %s\n", result.message.c_str());
         check(result.ok, "export");
     }
-    check(!exportShader(ExportTarget::Unity, "void f() {}", file, params, outDir / "out").ok,
+    check(!exportShader(ExportTarget::Unity, "void f() {}", file, params, options, outDir / "out").ok,
           "export without a portable section is refused");
+
+    // Shaders from before 0.3 have other signatures; the exports have to call those.
+    const std::string old = "// @portable-begin\nstruct ShadyInstance { float4 positionScale; float4 colorExtrude; };\n"
+                            "ShadyInstance ComputeInstance(uint id, uint count, float time, float spread, float extrude);\n"
+                            "float3 DisplaceVertex(float3 position, float3 normal, float extrude, float time);\n"
+                            "float4 ShadeFragment(float3 normal, float2 uv, float3 albedo, float time);\n// @portable-end\n";
+    auto exported = [&](const std::string& text, const char* find) {
+        exportShader(ExportTarget::Unity, text, outDir / "signatures.slang", params, options, outDir / "out");
+        std::ifstream written(outDir / "out" / "signatures" / "unity" / "signatures.hlsl", std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(written), {}).find(find) != std::string::npos;
+    };
+    check(exported(old, "return ComputeInstance(id, count, time, spread, extrude);") && exported(old, "return DisplaceVertex(position, normal, extrude, time);") &&
+              exported(old, "return ShadeFragment(normal, uv, albedo, time);") && exported(source, "return ComputeInstance(c, previous);") &&
+              exported(source, "return DisplaceVertex(v, time);") && exported(source, "return ShadeFragment(s, time);"), "exports call old and new signatures");
 
     const auto blocks = parseMarkdown("---\nlayout: x\n---\nTitle\n===\ntwo\nlines\n- item\n  more\n\n```\n# code\n```\n|a|b|\n|-|-|\n");
     check(blocks.size() == 5 && blocks[0].kind == MarkdownBlock::Heading && blocks[1].text == "two lines" &&
@@ -270,6 +446,7 @@ Connections: {
     auto offers = [&](const char* before, const std::string& typed, bool compute, const char* expected) {
         std::string edited = source;
         const size_t place = edited.find(before);
+        if (place == std::string::npos) return false;
         edited.insert(place, typed + "\n");
         server.setDocument(file, edited, compute);
         server.complete(place + typed.size());
@@ -281,7 +458,7 @@ Connections: {
     server.setDocument(file, source, false);
     check(offers("    return result;", "    result.", false, "positionScale"), "slangd completes members");
     check(offers("    float4 color = Shade", "    input.", false, "uv"), "slangd follows edits");
-    check(offers("    if (id.x <", "    _Inst", true, "_InstancesOut"), "slangd sees the compute stage");
+    check(offers("    if (id.x >=", "    _Inst", true, "_InstancesOut"), "slangd sees the compute stage");
 
     std::printf("%d failure(s)\n", failures);
     return failures ? 1 : 0;

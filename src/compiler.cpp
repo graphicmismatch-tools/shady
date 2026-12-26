@@ -12,7 +12,9 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <mutex>
 #include <regex>
+#include <set>
 
 namespace fs = std::filesystem;
 
@@ -28,6 +30,10 @@ struct StageInfo {
 constexpr StageInfo kVertex{"vertexMain", "vertex", "-DSHADY_STAGE_VERTEX", 1, 0};
 constexpr StageInfo kFragment{"fragmentMain", "fragment", "-DSHADY_STAGE_FRAGMENT", 3, 2};
 constexpr StageInfo kCompute{"computeMain", "compute", "-DSHADY_STAGE_COMPUTE", 2, 1};
+constexpr StageInfo kPostVertex{"postVertexMain", "vertex", "-DSHADY_STAGE_POST", 1, 0};
+constexpr StageInfo kPost{"postMain", "fragment", "-DSHADY_STAGE_POST", 3, 2};
+
+constexpr StageInfo kSort{"sortMain", "compute", "-DSHADY_STAGE_COMPUTE", 2, 1};
 
 std::string utf8(const fs::path& path) {
     auto text = path.u8string();
@@ -72,43 +78,66 @@ void replaceAll(std::string& text, const std::string& from, const std::string& t
 
 // A SPIR-V module using descriptors the pipeline layout lacks can crash the driver
 // (and take unsaved edits with it), so reject it before it gets that far.
-std::string checkSpirvBindings(const std::vector<uint8_t>& code, const StageInfo& stage) {
+std::string checkSpirvBindings(const std::vector<uint8_t>& code, const StageInfo& stage, bool vertexTextures) {
+    if (&stage == &kSort) return {}; // Shady's own
     std::vector<uint32_t> words(code.size() / 4);
     std::memcpy(words.data(), code.data(), words.size() * 4);
     constexpr uint32_t OpDecorate = 71, Binding = 33, DescriptorSet = 34;
-    for (size_t i = 5; i < words.size();) {
+    constexpr uint32_t OpTypeImage = 25, OpTypeSampledImage = 27, OpTypePointer = 32, OpVariable = 59;
+    std::map<uint32_t, uint32_t> bindings, sets, pointers; // by result id
+    std::set<uint32_t> textures; // plain 2D images, and those combined with a sampler
+    bool allowed = true;
+    for (size_t i = 5; i < words.size();) { // types and decorations come before the variables
         const uint32_t op = words[i] & 0xffff, length = words[i] >> 16;
         if (length == 0 || i + length > words.size()) return "slangc produced malformed SPIR-V";
-        if (op == OpDecorate && length == 4) {
-            const uint32_t kind = words[i + 2], value = words[i + 3];
-            const bool bad = (kind == Binding && value != 0) ||
-                             (kind == DescriptorSet && int(value) != stage.paramsSpace &&
-                              int(value) != stage.resourceSpace);
-            if (bad)
-                return std::string(stage.entry) +
-                       " uses a resource Shady does not bind. Only the Params cbuffer, the "
-                       "instance buffer (vertex, compute) and _MainTex (fragment) are available; see shaders/default.slang.";
+        const uint32_t* word = &words[i];
+        if (op == OpDecorate && length == 4 && word[2] == Binding) bindings[word[1]] = word[3];
+        if (op == OpDecorate && length == 4 && word[2] == DescriptorSet) sets[word[1]] = word[3];
+        if (op == OpTypeImage && length >= 9 && word[3] == 1 && !word[5] && !word[6] && word[7] == 1) textures.insert(word[1]);
+        if (op == OpTypeSampledImage && length == 3 && textures.contains(word[2])) textures.insert(word[1]);
+        if (op == OpTypePointer && length == 4) pointers[word[1]] = word[3];
+        if (op == OpVariable && length >= 4 && sets.contains(word[2])) {
+            const int set = int(sets[word[2]]);
+            const uint32_t binding = bindings[word[2]];
+            const bool texture = textures.contains(pointers[word[1]]);
+            const bool fragment = std::string(stage.stage) == "fragment", vertex = std::string(stage.stage) == "vertex";
+            if (texture)
+                allowed = allowed && (fragment ? set == 2 && binding < kTextureSlots + 2
+                                               : set == 0 && binding < kTextureSlots && (!vertex || vertexTextures));
+            else if (vertex && set == 0 && vertexTextures)
+                allowed = allowed && (binding == kTextureSlots || binding == kTextureSlots + 1);
+            else
+                allowed = allowed && binding == 0 && (set == stage.paramsSpace || (set == stage.resourceSpace && !fragment));
         }
         i += length;
     }
-    return {};
+    if (allowed) return {};
+    return std::string(stage.entry) +
+           " uses a resource Shady does not bind. Only the Params cbuffer, the instance buffer (vertex, "
+           "compute) and 2D textures in slots 0 to 5 are available; see shaders/default.slang.";
 }
 
 bool compileStage(const StageInfo& stage, const fs::path& input, const fs::path& includeDir,
-                  SDL_GPUShaderFormat format, StageCode& result, std::string& log) {
+                  SDL_GPUShaderFormat format, const CompileResult& shader, StageCode& result, std::string& log) {
     const bool metal = format == SDL_GPU_SHADERFORMAT_MSL;
     const char* target = metal ? "metal" : format == SDL_GPU_SHADERFORMAT_DXIL ? "dxil" : "spirv";
     const fs::path outputPath = input.parent_path() / (std::string(stage.entry) + ".out");
     const std::string space = std::to_string(stage.paramsSpace);
+    const std::string textures = std::string(stage.stage) == "fragment" ? "2" : "0";
 
     std::vector<std::string> args{
         slangcPath(), utf8(input), "-target", target, "-entry", stage.entry, "-stage", stage.stage,
         "-matrix-layout-column-major", "-I", utf8(includeDir), "-I", utf8(resourcePath("shaders")), stage.define,
         "-DSHADY_PARAMS_SET=" + space, "-DSHADY_PARAMS_SPACE=space" + space,
         // Metal has one flat buffer index space, so storage goes after the uniform buffer.
-        metal ? "-DSHADY_INSTANCES_IN=t1" : "-DSHADY_INSTANCES_IN=t0",
+        metal ? "-DSHADY_INSTANCES_IN=t1" : shader.vertexTextures ? "-DSHADY_INSTANCES_IN=t6" : "-DSHADY_INSTANCES_IN=t0",
+        metal ? "-DSHADY_ORDER_IN=t2" : "-DSHADY_ORDER_IN=t7",
+        metal ? "-DSHADY_SORT_IN=t1" : "-DSHADY_SORT_IN=t0", metal ? "-DSHADY_SORT_OUT=u2" : "-DSHADY_SORT_OUT=u0",
+        "-DSHADY_INSTANCES_BINDING=6", "-DSHADY_ORDER_BINDING=7",
+        "-DSHADY_TEXTURE_SET=" + textures, "-DSHADY_TEXTURE_SPACE=space" + textures,
         metal ? "-DSHADY_INSTANCES_OUT=u1" : "-DSHADY_INSTANCES_OUT=u0",
         "-o", utf8(outputPath)};
+    if (shader.hasPost) args.push_back("-DSHADY_POST");
     if (&stage == &kVertex) args.insert(args.end(), {"-reflection-json", utf8(input.parent_path() / "params.json")});
     if (format == SDL_GPU_SHADERFORMAT_DXIL) args.insert(args.end(), {"-profile", "sm_6_0"});
     if (format == SDL_GPU_SHADERFORMAT_SPIRV) args.insert(args.end(), {"-profile", "spirv_1_3"});
@@ -130,7 +159,7 @@ bool compileStage(const StageInfo& stage, const fs::path& input, const fs::path&
         return false;
     }
     if (format == SDL_GPU_SHADERFORMAT_SPIRV) {
-        if (auto error = checkSpirvBindings(result.code, stage); !error.empty()) {
+        if (auto error = checkSpirvBindings(result.code, stage, shader.vertexTextures); !error.empty()) {
             log += "error: " + error + "\n";
             return false;
         }
@@ -188,6 +217,40 @@ void applyHint(ShaderField& field, const std::string& hint) {
     if (field.color && field.components == 3) field.initial[3] = 1; // engines store an alpha anyway
 }
 
+// `SHADY_TEXTURE(Noise, 1) // @param linear` on one line
+bool isLinearTexture(const std::string& source, const std::string& name) {
+    for (size_t at = 0; (at = source.find("SHADY_TEXTURE(", at)) != std::string::npos; ++at) {
+        const std::string line = source.substr(at, source.find('\n', at) - at);
+        const size_t first = line.find_first_not_of(" \t", 14), last = line.find_first_of(" \t,", first);
+        const size_t tag = line.find("@param", line.find("//"));
+        if (last != std::string::npos && "_" + line.substr(first, last - first) + "Tex" == name && line.find("//") != std::string::npos &&
+            tag != std::string::npos && line.find("linear", tag) != std::string::npos)
+            return true;
+    }
+    return false;
+}
+
+bool readResources(const Json& parameters, const std::string& source, CompileResult& result) {
+    for (const Json& parameter : parameters.items) {
+        const Json& type = parameter["type"];
+        const std::string& shape = type["baseShape"].text;
+        if (shape == "structuredBuffer" && type["resultType"]["kind"].text == "struct") { // not _Order
+            for (const Json& size : type["resultType"]["sizes"].items)
+                if (size["kind"].text == "uniform") result.instanceStride = uint32_t(std::clamp(size["value"].number, 0.0, 1e6));
+        } else if (shape == "texture2D") {
+            const Json& all = parameter["bindings"];
+            const Json& binding = all.items.empty() ? parameter["binding"] : all.items[0];
+            const double slot = binding["index"].number;
+            if (binding["space"].number == (result.vertexTextures ? 0 : 2) && slot >= 0 && slot < kTextureSlots)
+                result.textures.push_back({parameter["name"].text, uint32_t(slot), isLinearTexture(source, parameter["name"].text)});
+        }
+    }
+    std::sort(result.textures.begin(), result.textures.end(), [](const auto& a, const auto& b) { return a.slot < b.slot; });
+    if (result.instanceStride >= 32 && result.instanceStride <= 256 && result.instanceStride % 16 == 0) return true;
+    result.log += "error: ShadyInstance has to start with positionScale and colorExtrude, and can add only float4 members, up to 256 bytes in total\n";
+    return false;
+}
+
 // Offsets differ between Vulkan, D3D12 and Metal, so they come from slangc's reflection.
 bool readParams(const std::string& reflection, const std::string& source, CompileResult& result) {
     Json root;
@@ -195,6 +258,7 @@ bool readParams(const std::string& reflection, const std::string& source, Compil
         result.log += "error: cannot read slangc's reflection output\n";
         return false;
     }
+    if (!readResources(root["parameters"], source, result)) return false;
     const auto hints = findParamHints(source);
     for (const Json& parameter : root["parameters"].items) {
         if (parameter["type"]["kind"].text != "constantBuffer") continue;
@@ -268,6 +332,11 @@ bool canCompileDxil() {
     return onSystemPath != nullptr;
 }
 
+bool definesPostProcess(const std::string& code) {
+    static const std::regex definition(R"(\bfloat3\s+PostProcess\s*\()");
+    return std::regex_search(code, definition);
+}
+
 std::string stripComments(const std::string& source) {
     std::string out;
     for (size_t i = 0; i < source.size();) {
@@ -303,6 +372,8 @@ CompileResult compileShader(const std::string& source, const fs::path& file,
 
     const std::string code = stripComments(source);
     result.hasCompute = code.find("computeMain") != std::string::npos;
+    result.hasPost = definesPostProcess(code);
+    result.vertexTextures = code.find("SHADY_ORDER_BINDING") != std::string::npos;
     std::smatch match;
     static const std::regex threads(R"(numthreads\s*\(\s*(\d{1,4})\s*,\s*(\d{1,4})\s*,\s*(\d{1,4})\s*\))");
     if (std::regex_search(code, match, threads))
@@ -310,10 +381,21 @@ CompileResult compileShader(const std::string& source, const fs::path& file,
 
     const fs::path includeDir = file.has_parent_path() ? file.parent_path() : fs::path(".");
     auto compile = [&](const StageInfo& stage, StageCode& out) {
-        return compileStage(stage, input, includeDir, format, out, result.log);
+        return compileStage(stage, input, includeDir, format, result, out, result.log);
     };
     result.ok = compile(kVertex, result.vertex) && compile(kFragment, result.fragment) &&
-                (!result.hasCompute || compile(kCompute, result.compute));
+                (!result.hasCompute || compile(kCompute, result.compute)) &&
+                (!result.hasPost || (compile(kPostVertex, result.postVertex) && compile(kPost, result.post)));
+    if (result.ok && result.vertexTextures) { // the same every time, so compile it once
+        static std::mutex mutex;
+        static StageCode sort;
+        const std::lock_guard lock(mutex);
+        if (sort.code.empty()) {
+            fs::copy_file(resourcePath("shaders/sort.slang"), dir / "sort.slang", fs::copy_options::overwrite_existing, ec);
+            result.ok = compileStage(kSort, dir / "sort.slang", includeDir, format, result, sort, result.log);
+        }
+        result.sort = sort;
+    }
     if (result.ok) {
         std::ifstream reflection(dir / "params.json", std::ios::binary);
         result.ok = readParams({std::istreambuf_iterator<char>(reflection), {}}, source, result);

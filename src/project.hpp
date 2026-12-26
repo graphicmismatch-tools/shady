@@ -3,14 +3,16 @@
 #include "gpu_backend.hpp"
 
 #include <filesystem>
+#include <map>
 #include <string>
 #include <vector>
 
 // Everything a .shady file stores. The shader, mesh and texture stay separate files; they are
 // written relative to the .shady file, so a project folder can be moved.
 struct Project {
-    std::filesystem::path shader, mesh, texture; // absolute; mesh and texture may be empty
-    ShaderParams params;                         // without viewProjection and fields
+    std::filesystem::path shader, mesh;                    // absolute; mesh may be empty
+    std::map<std::string, std::filesystem::path> textures; // by name in the shader, such as _MainTex
+    ShaderParams params; // without what comes from the compiled shader
     SceneOptions scene;
     OrbitCamera camera;
     bool animate = true;

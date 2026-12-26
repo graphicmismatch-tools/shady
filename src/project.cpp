@@ -74,7 +74,16 @@ std::string writeProject(const Project& project, const fs::path& folder) {
     line("mesh", jsonQuote(kMeshNames[int(project.scene.mesh)]));
     line("meshFile", jsonQuote(relativeTo(project.mesh, folder)));
     line("fitMesh", boolean(project.fitMesh));
-    line("texture", jsonQuote(relativeTo(project.texture, folder)));
+    std::string mainTexture, others;
+    for (const auto& [name, path] : project.textures) {
+        if (name == "_MainTex") mainTexture = relativeTo(path, folder); // where version 0.2 looks for it
+        else if (!path.empty()) others += (others.empty() ? "" : ", ") + jsonQuote(name) + ": " + jsonQuote(relativeTo(path, folder));
+    }
+    line("texture", jsonQuote(mainTexture));
+    line("textures", "{" + others + "}");
+    line("subdivision", std::to_string(project.scene.subdivision));
+    line("blend", jsonQuote(kBlendNames[int(project.scene.blend)]));
+    line("cull", jsonQuote(kCullNames[int(project.scene.cull)]));
     line("instances", std::to_string(params.instanceCount));
     line("computePass", boolean(project.scene.runCompute));
     line("wireframe", boolean(project.scene.wireframe));
@@ -111,18 +120,26 @@ bool readProject(const std::string& text, const fs::path& folder, Project& proje
         error = "it does not name a shader";
         return false;
     }
-    auto path = [&](const char* key) {
-        const std::string& value = root[key].text;
+    auto path = [&](const Json& json) {
+        const std::string& value = json.text;
         return value.empty() ? fs::path() : (folder / fromUtf8(value)).lexically_normal();
     };
     project = {};
-    project.shader = path("shader");
-    project.mesh = path("meshFile");
-    project.texture = path("texture");
+    project.shader = path(root["shader"]);
+    project.mesh = path(root["meshFile"]);
+    if (!root["texture"].text.empty()) project.textures["_MainTex"] = path(root["texture"]);
+    const Json& textures = root["textures"];
+    for (size_t i = 0; i < textures.names.size(); ++i)
+        if (!textures.items[i].text.empty()) project.textures[textures.names[i]] = path(textures.items[i]);
     readBool(root["fitMesh"], project.fitMesh);
     readBool(root["animate"], project.animate);
     for (int i = 0; i < int(MeshKind::Count); ++i)
         if (root["mesh"].text == kMeshNames[i]) project.scene.mesh = MeshKind(i);
+    for (int i = 0; i < int(Blend::Count); ++i)
+        if (root["blend"].text == kBlendNames[i]) project.scene.blend = Blend(i);
+    for (int i = 0; i < int(Cull::Count); ++i)
+        if (root["cull"].text == kCullNames[i]) project.scene.cull = Cull(i);
+    project.scene.subdivision = int(readNumber(root["subdivision"], 0, 0, float(kMaxSubdivision)));
     readBool(root["computePass"], project.scene.runCompute);
     readBool(root["wireframe"], project.scene.wireframe);
     readNumbers(root["clearColor"], &project.scene.clearColor.r, 3, 0, 1);

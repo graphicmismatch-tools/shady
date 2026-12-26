@@ -33,11 +33,11 @@ On macOS, use Cmd in place of Ctrl.
 | Scroll in viewport | Zoom |
 
 You can also drop files on the window: a `.shady` or `.slang` file opens, a 3D model becomes the mesh, and
-a PNG or BMP becomes `_MainTex`.
+a PNG or BMP goes into the first texture.
 
 ## Projects
 
-A project is a `.shady` file next to your `.slang` file. It remembers the mesh, texture, parameter values,
+A project is a `.shady` file next to your `.slang` file. It remembers the mesh, textures, parameter values,
 scene settings and camera. The Projects window (`Ctrl+P`) creates projects and lists recent ones.
 *Remove* only takes a project off the list; the files stay.
 
@@ -60,8 +60,14 @@ Without `slangd`, you still get keywords, common functions and the names used in
 
 ## Scene controls
 
-- **Mesh**: Cube, Sphere, Quad or Plane. All fit a 1 unit box around the origin. Plane is subdivided
-  32 x 32, so it is the one to use for vertex displacement. *Custom* loads your own model.
+- **Mesh**: Cube, Sphere, Quad or Plane. All fit a 1 unit box around the origin. *Custom* loads your
+  own model.
+- **Subdivision**: adds vertices to a built-in mesh, for vertex displacement. Each step splits every edge
+  in two. It may lower *Instances*.
+- **Blend**: *Opaque* ignores alpha. *Alpha* mixes with what is behind, *Additive* adds light to it.
+  With *Alpha*, instances are drawn from far to near. The triangles inside one instance are not sorted, so
+  use *Cull faces: Back* for closed meshes.
+- **Cull faces**: hides the back or the front of every triangle. *Back* is usual for closed meshes.
 - **Fit to 1 unit**: scales and centers a custom mesh like the built-in ones. Turn it off to keep the
   coordinates from the file.
 - **Instances**: 1 to 100000.
@@ -69,6 +75,7 @@ Without `slangd`, you still get keywords, common functions and the names used in
   from vertex problems.
 - **Wireframe**: has no effect on GPUs that do not support line fill.
 - **Clear color**: viewport background.
+- **Restart**: sets `_Time` to 0 and starts simulations over.
 
 ## Uniform controls
 
@@ -76,10 +83,15 @@ Without `slangd`, you still get keywords, common functions and the names used in
 |---------|-------------------------------|
 | _Time | Seconds. Advances while *Animate _Time* is on; drag to scrub |
 | _BaseColor | Tint. Picked as sRGB, linear in the shader |
-| _MainTex | Texture multiplied into the color. White until you load one |
 | _Scale | Size of every instance |
 | _InstanceSpread | Distance between instances |
 | _ExtrudeAmount | How far vertices move along their normal |
+
+## Textures
+
+Each texture that the shader declares has a button to load a PNG or BMP, and *x* to clear it. An empty
+texture is white. The default shader multiplies `_MainTex` into the color.
+[Add more](2-shader-contract.md#textures) in the shader.
 
 ## Your own parameters
 
@@ -107,5 +119,15 @@ mesh lowers *Instances* so that the preview stays responsive; you can raise it a
 
 Shady watches the open file and recompiles when it changes on disk. If you also have unsaved edits
 in Shady, they are kept and the log warns you; *File > Reload* discards them.
+
+## Rendering without a window
+
+```sh
+shady --render waves.shady waves.png --size 800x600 --frames 120
+```
+
+This draws a project or shader to a PNG. It needs a GPU driver but no display, so it works in scripts. Each
+frame advances 1/60 second, which gives simulations time to run. The exit code is 0 only if everything
+compiled and loaded. `shady --help` lists all options.
 
 Next: [the shader contract](2-shader-contract.md), or the [Slang quick reference](4-slang-reference.md).
