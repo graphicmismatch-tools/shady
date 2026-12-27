@@ -13,7 +13,7 @@ namespace fs = std::filesystem;
 namespace {
 
 constexpr const char* kEngineNames[] = {"Unity", "Unreal", "Godot"};
-constexpr int kProtocol = 1; // also in the three plugins; raise it when an older plugin could not cope
+constexpr int kProtocol = 2; // also in the three plugins; raise it when an older plugin could not cope
 
 std::string utf8(const fs::path& path) {
     const auto text = path.generic_u8string();
@@ -191,7 +191,7 @@ ExportResult sendToBridge(const BridgeProject& project, const std::string& sourc
     const std::string manifest = "  \"name\": " + jsonQuote(name) + ",\n  \"count\": " + std::to_string(params.instanceCount) +
         ",\n  \"scale\": " + number(params.scale) + ",\n  \"spread\": " + number(params.instanceSpread) + ",\n  \"extrude\": " + number(params.extrudeAmount) +
         ",\n  \"color\": [" + join(", ", color) + "],\n  \"blend\": \"" + kBlendNames[int(scene.blend)] + "\",\n  \"cull\": \"" + kCullNames[int(scene.cull)] +
-        "\",\n  \"instances\": " + (scene.sendInstances ? "true" : "false") + ",\n  \"state\": " + (params.instanceStride > 32 ? "true" : "false") + ",\n  \"post\": " + (post ? "true" : "false") + ",\n  \"parameters\": [" + join(", ", parameters) + "],\n  \"textures\": [" + join(", ", files) + "]\n}\n";
+        "\",\n  \"instances\": " + (scene.sendInstances ? "true" : "false") + ",\n  \"state\": " + (params.instanceStride > 32 ? "true" : "false") + ",\n  \"lit\": " + (definesLitSurface(stripComments(source)) ? "true" : "false") + ",\n  \"post\": " + (post ? "true" : "false") + ",\n  \"parameters\": [" + join(", ", parameters) + "],\n  \"textures\": [" + join(", ", files) + "]\n}\n";
 
     // The version tells the plugin whether anything changed.
     uint64_t version = hashText(manifest);

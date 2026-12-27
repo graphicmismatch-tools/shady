@@ -16,7 +16,7 @@ func _enter_tree() -> void:
 	var project := ProjectSettings.globalize_path("res://").trim_suffix("/")
 	var home := OS.get_environment("USERPROFILE" if OS.get_name() == "Windows" else "HOME")
 	_box = home.path_join(".shady/bridge/godot-" + project.md5_text())
-	_hello = JSON.stringify({"protocol": 1, "engine": "Godot", "name": project.get_file(), "path": project,
+	_hello = JSON.stringify({"protocol": 2, "engine": "Godot", "name": project.get_file(), "path": project,
 			"version": Engine.get_version_info().string})
 
 

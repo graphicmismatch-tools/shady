@@ -138,6 +138,7 @@ bool compileStage(const StageInfo& stage, const fs::path& input, const fs::path&
         metal ? "-DSHADY_INSTANCES_OUT=u1" : "-DSHADY_INSTANCES_OUT=u0",
         "-o", utf8(outputPath)};
     if (shader.hasPost) args.push_back("-DSHADY_POST");
+    if (shader.hasLit) args.push_back("-DSHADY_LIT");
     if (&stage == &kVertex) args.insert(args.end(), {"-reflection-json", utf8(input.parent_path() / "params.json")});
     if (format == SDL_GPU_SHADERFORMAT_DXIL) args.insert(args.end(), {"-profile", "sm_6_0"});
     if (format == SDL_GPU_SHADERFORMAT_SPIRV) args.insert(args.end(), {"-profile", "spirv_1_3"});
@@ -337,6 +338,11 @@ bool definesPostProcess(const std::string& code) {
     return std::regex_search(code, definition);
 }
 
+bool definesLitSurface(const std::string& code) {
+    static const std::regex definition(R"(\bShadyMaterial\s+LitSurface\s*\()");
+    return std::regex_search(code, definition);
+}
+
 std::string stripComments(const std::string& source) {
     std::string out;
     for (size_t i = 0; i < source.size();) {
@@ -373,6 +379,7 @@ CompileResult compileShader(const std::string& source, const fs::path& file,
     const std::string code = stripComments(source);
     result.hasCompute = code.find("computeMain") != std::string::npos;
     result.hasPost = definesPostProcess(code);
+    result.hasLit = definesLitSurface(code);
     result.vertexTextures = code.find("SHADY_ORDER_BINDING") != std::string::npos;
     std::smatch match;
     static const std::regex threads(R"(numthreads\s*\(\s*(\d{1,4})\s*,\s*(\d{1,4})\s*,\s*(\d{1,4})\s*\))");

@@ -42,6 +42,7 @@ struct CompileResult {
     bool vertexTextures = false;
     bool hasCompute = false;
     bool hasPost = false;
+    bool hasLit = false;
     uint32_t threads[3] = {64, 1, 1};
     std::vector<ShaderField> fields; // all of Params, built-in members included
     uint32_t paramsSize = 0;
@@ -67,5 +68,8 @@ bool canCompileDxil();
 
 // Whether the shader defines `float3 PostProcess(...)`. Expects code without comments.
 bool definesPostProcess(const std::string& code);
+
+// Likewise for `ShadyMaterial LitSurface(...)`.
+bool definesLitSurface(const std::string& code);
 
 std::string stripComments(const std::string& source);

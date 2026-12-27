@@ -40,6 +40,19 @@ All values arrive as they are in Shady, and can be changed in the engine:
 | Unreal | The material instances `MI_<name>` and `MI_<name>_Post`. *InstanceCount* there has to match the number of instances in the Blueprint |
 | Godot | The object in the scene. Without instances: its material `<name>.tres`; a post effect has its own on the object |
 
+### Engine lighting
+
+A shader with [`LitSurface`](2-shader-contract.md#engine-lighting) arrives as a lit material: it receives the lights,
+shadows, reflections and fog of your scene. This works in the bridge and in the *Export* menu.
+
+| Engine | Lit by |
+|--------|--------|
+| Unity | URP's standard lighting. Baked lightmaps, decals and adaptive probe volumes are not included |
+| Unreal | A *Default Lit* material. *IgnoreExposure* only affects `emission`; the rest follows the exposure like other objects |
+| Godot | The standard lighting of a spatial shader |
+
+Shaders without it look the same in any light. Both kinds cast shadows.
+
 ### Colors, axes and units
 
 The plugins convert these, so that the functions in your shader get the same numbers as in Shady:
@@ -87,7 +100,7 @@ Shady does not translate shaders. It copies everything between `// @portable-beg
 - the `ShadyInstance` struct
 - `ComputeInstance`, called once per instance
 - `DisplaceVertex`, called once per vertex, in object space
-- `ShadeFragment`, called once per pixel, with linear colors
+- `ShadeFragment` or `LitSurface`, called once per pixel, with linear colors
 
 Optional: `DisplaceNormal`, called once per vertex, and `PostProcess`, called once per pixel of the image.
 
@@ -112,7 +125,7 @@ Unity and Unreal read the section as HLSL, Godot reads it as GLSL. These rules k
 | `half`, `int2`, `uint3`, `bool2` | `float`, `float2`, `float3`, `float4`, `int`, `uint` |
 
 `lerp`, `frac`, `saturate`, `ddx` and `ddy` are fine: the Godot templates define them. The last two work only in
-`ShadeFragment` and `PostProcess`.
+`ShadeFragment`, `LitSurface` and `PostProcess`.
 
 ## Your own parameters
 

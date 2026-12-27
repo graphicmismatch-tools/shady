@@ -96,7 +96,7 @@ Shader "Shady/@NAME@"
     #pragma multi_compile_instancing
     #pragma multi_compile_local _ _SHADY_COMPUTE
 
-    #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+    #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/@UNITY_LIBRARY@.hlsl"
 
     CBUFFER_START(UnityPerMaterial)
         float4 _BaseColor;
@@ -163,12 +163,12 @@ Shader "Shady/@NAME@"
         Pass
         {
             Name "Forward"
-            Tags { "LightMode" = "UniversalForward" }
+            Tags { "LightMode" = "UniversalForwardOnly" }
 @UNITY_BLEND@
             HLSLPROGRAM
             #pragma vertex vert
             #pragma fragment frag
-
+@UNITY_LIGHTS@
             struct Varyings
             {
                 float4 positionCS : SV_POSITION;
@@ -191,14 +191,7 @@ Shader "Shady/@NAME@"
                 return output;
             }
 
-            half4 frag(Varyings input) : SV_Target
-            {
-                float3 albedo = input.color * _BaseColor.rgb * SampleMain(input.uv).rgb;
-                float4 color = ShadyShade(ShadyAxes(input.positionOS), ShadyAxes(input.positionWS), ShadyAxes(input.normalWS),
-                                          ShadyAxes(GetWorldSpaceNormalizeViewDir(input.positionWS)), input.uv, albedo, input.id, _Time.y);
-                return half4(ShadyToProject(color.rgb), color.a);
-            }
-            ENDHLSL
+@UNITY_FRAG@            ENDHLSL
         }
 
         Pass
@@ -256,7 +249,7 @@ Shader "Shady/@NAME@"
         Pass
         {
             Name "DepthNormals"
-            Tags { "LightMode" = "DepthNormals" }
+            Tags { "LightMode" = "DepthNormalsOnly" }
 
             HLSLPROGRAM
             #pragma vertex vert
@@ -285,6 +278,68 @@ Shader "Shady/@NAME@"
         }
     }
 }
+)";
+
+const char* const kUnityUnlit = R"(            half4 frag(Varyings input) : SV_Target
+            {
+                float3 albedo = input.color * _BaseColor.rgb * SampleMain(input.uv).rgb;
+                float4 color = ShadyShade(ShadyAxes(input.positionOS), ShadyAxes(input.positionWS), ShadyAxes(input.normalWS),
+                                          ShadyAxes(GetWorldSpaceNormalizeViewDir(input.positionWS)), input.uv, albedo, input.id, _Time.y);
+                return half4(ShadyToProject(color.rgb), color.a);
+            }
+)";
+
+// ponytail: no lightmaps, decals or adaptive probe volumes; add their keywords from URP's Lit.shader when needed
+const char* const kUnityLights = R"(            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
+            #pragma multi_compile _ _ADDITIONAL_LIGHTS
+            #pragma multi_compile_fragment _ _ADDITIONAL_LIGHT_SHADOWS
+            #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
+            #pragma multi_compile_fragment _ _REFLECTION_PROBE_BLENDING
+            #pragma multi_compile_fragment _ _REFLECTION_PROBE_BOX_PROJECTION
+            #pragma multi_compile_fragment _ _SCREEN_SPACE_OCCLUSION
+            #pragma multi_compile_fragment _ _LIGHT_COOKIES
+            #pragma multi_compile _ _LIGHT_LAYERS
+            #if UNITY_VERSION >= 60000100
+            #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
+            #else
+            #pragma multi_compile _ _FORWARD_PLUS
+            #endif
+            #pragma multi_compile_fog
+)";
+
+const char* const kUnityLit = R"(            half4 frag(Varyings input, bool front : SV_IsFrontFace) : SV_Target
+            {
+                float3 view = GetWorldSpaceNormalizeViewDir(input.positionWS);
+                float3 albedo = input.color * _BaseColor.rgb * SampleMain(input.uv).rgb;
+                ShadyMaterial m = ShadyLight(ShadyAxes(input.positionOS), ShadyAxes(input.positionWS), ShadyAxes(front ? input.normalWS : -input.normalWS),
+                                             ShadyAxes(view), input.uv, albedo, input.id, _Time.y);
+
+                SurfaceData surface = (SurfaceData)0;
+                surface.albedo = ShadyToProject(m.color);
+                surface.emission = ShadyToProject(m.emission);
+                surface.metallic = m.metallic;
+                surface.smoothness = 1.0 - m.roughness;
+                surface.normalTS = half3(0.0, 0.0, 1.0);
+                surface.occlusion = 1.0;
+                surface.alpha = m.alpha;
+
+                InputData place = (InputData)0;
+                place.positionWS = input.positionWS;
+                place.positionCS = input.positionCS;
+                place.normalWS = normalize(ShadyAxes(m.normal));
+                place.viewDirectionWS = view;
+                place.normalizedScreenSpaceUV = GetNormalizedScreenSpaceUV(input.positionCS);
+                #if defined(_MAIN_LIGHT_SHADOWS_SCREEN)
+                place.shadowCoord = float4(place.normalizedScreenSpaceUV, 0.0, 1.0);
+                #else
+                place.shadowCoord = TransformWorldToShadowCoord(input.positionWS);
+                #endif
+                place.bakedGI = SampleSH(place.normalWS);
+                place.shadowMask = half4(1.0, 1.0, 1.0, 1.0);
+
+                float3 color = UniversalFragmentPBR(place, surface).rgb;
+                return half4(MixFog(color, ComputeFogFactor(TransformWorldToHClip(input.positionWS).z)), m.alpha);
+            }
 )";
 
 const char* const kUnityPost = R"(// Generated by Shady. For URP's Full Screen Pass Renderer Feature, with Requirements set to Depth.
@@ -391,7 +446,10 @@ public sealed class @NAME@Renderer : MonoBehaviour
         {
             matProps = properties,
             shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On,
-            worldBounds = new Bounds(Vector3.zero, Vector3.one * 10000f)
+            receiveShadows = true,
+            lightProbeUsage = UnityEngine.Rendering.LightProbeUsage.BlendProbes,
+            reflectionProbeUsage = UnityEngine.Rendering.ReflectionProbeUsage.BlendProbes,
+            worldBounds = new Bounds(transform.position, Vector3.one * 10000f)
         };
         Graphics.RenderMeshPrimitives(renderParams, mesh, 0, instanceCount);
     }
@@ -588,16 +646,34 @@ float3 NewNormal;
 return (ShadyDisplace(P, NormalWS.xzy, UV, 0u, Extrude, Time, NewNormal) - P).xzy * 100.0;
 ```
 
-Emissive Color on an Unlit material (Float4; inputs `Position` = Local Position, `WorldPosition`,
+@UE_SHADE@
+Feed `Albedo` with instance color * BaseColor * your main Texture Sample. Alpha goes to Opacity.
+@UE_TEXTURE_NOTES@@UE_POST@@UE_NOTES@)";
+
+const char* const kUnrealUnlit = R"(Emissive Color on an Unlit material (Float4; inputs `Position` = Local Position, `WorldPosition`,
 `NormalWS` = PixelNormalWS, `View` = CameraVector, `UV`, `Albedo`, `Time`):
 
 ```hlsl
 @UE_TEXTURE_ASSIGN@float4 Color = ShadyShade(Position.xzy / 100.0, WorldPosition.xzy / 100.0, NormalWS.xzy, View.xzy, UV, Albedo, 0u, Time);
 return float4(ShadyToWorking(Color.rgb), Color.a);
 ```
+)";
 
-Feed `Albedo` with instance color * BaseColor * your main Texture Sample. Alpha goes to Opacity.
-@UE_TEXTURE_NOTES@@UE_POST@@UE_NOTES@)";
+const char* const kUnrealLit = R"(Use a Default Lit material with *Tangent Space Normal* off. Add a Custom node (Float3; inputs `Position` = Local
+Position, `WorldPosition`, `NormalWS` = VertexNormalWS * TwoSidedSign, `View` = CameraVector, `UV`, `Albedo`, `Time`), and
+under *Additional Outputs*: `OutColor` and `OutNormal` (Float3), `OutMetallic`, `OutRoughness` and `OutAlpha` (Float1).
+The node's own output goes to Emissive Color, the others to the inputs they are named after:
+
+```hlsl
+@UE_TEXTURE_ASSIGN@ShadyMaterial M = ShadyLight(Position.xzy / 100.0, WorldPosition.xzy / 100.0, NormalWS.xzy, View.xzy, UV, Albedo, 0u, Time);
+OutColor = ShadyToWorking(M.color);
+OutNormal = normalize(M.normal).xzy;
+OutMetallic = M.metallic;
+OutRoughness = M.roughness;
+OutAlpha = M.alpha;
+return ShadyToWorking(M.emission);
+```
+)";
 
 const char* const kUnrealPost = R"(// Generated by Shady. Only for a Custom node in a Post Process material; see README.md.
 #define SHADY_POST 1
@@ -664,7 +740,7 @@ float SceneDepth(float2 uv) { return 0.0; }
 
 const char* const kGodotShader = R"(// Generated by Shady from @NAME@.slang
 shader_type spatial;
-render_mode unshaded, @GODOT_CULL@@GODOT_BLEND@;
+render_mode @GODOT_UNSHADED@@GODOT_CULL@@GODOT_BLEND@;
 
 // HLSL names used by the portable section below.
 #define float2 vec2
@@ -701,9 +777,19 @@ void fragment()
     vec3 albedo = COLOR.rgb * base_color.rgb * texture(main_texture, UV).rgb;
     vec3 position = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
     vec3 view = (INV_VIEW_MATRIX * vec4(VIEW, 0.0)).xyz;
-    vec4 color = ShadyShade(object_position, position, world_normal, view, UV, albedo, uint(instance_id), TIME);
+@GODOT_SHADE@@GODOT_ALPHA@}
+)";
+
+const char* const kGodotUnlit = R"(    vec4 color = ShadyShade(object_position, position, world_normal, view, UV, albedo, uint(instance_id), TIME);
     ALBEDO = color.rgb;
-@GODOT_ALPHA@}
+)";
+
+const char* const kGodotLit = R"(    ShadyMaterial m = ShadyLight(object_position, position, FRONT_FACING ? world_normal : -world_normal, view, UV, albedo, uint(instance_id), TIME);
+    ALBEDO = m.color;
+    EMISSION = m.emission;
+    METALLIC = m.metallic;
+    ROUGHNESS = m.roughness;
+    NORMAL = normalize((VIEW_MATRIX * vec4(m.normal, 0.0)).xyz);
 )";
 
 const char* const kGodotPost = R"(#[vertex]
@@ -1299,13 +1385,14 @@ std::string adapters(const std::string& code) {
     else
         out += "    newNormal = normal;\n    return DisplaceVertex(position, normal, extrude, time);\n}\n\n";
 
-    out += "float4 ShadyShade(float3 objectPosition, float3 position, float3 normal, float3 view, float2 uv, float3 albedo, uint id, float time)\n{\n";
+    const std::string arguments = "(float3 objectPosition, float3 position, float3 normal, float3 view, float2 uv, float3 albedo, uint id, float time)\n{\n";
+    const std::string surface = "    ShadySurface s;\n    s.objectPosition = objectPosition;\n    s.position = position;\n    s.normal = normal;\n    s.view = view;\n"
+                                "    s.uv = uv;\n    s.albedo = albedo;\n    s.id = id;\n";
+    if (definesLitSurface(code)) return out + "ShadyMaterial ShadyLight" + arguments + surface + "    return LitSurface(s, time);\n}";
+    out += "float4 ShadyShade" + arguments;
     if (takes(R"(\bShadeFragment\s*\(\s*ShadySurface\b)"))
-        out += "    ShadySurface s;\n    s.objectPosition = objectPosition;\n    s.position = position;\n    s.normal = normal;\n    s.view = view;\n"
-               "    s.uv = uv;\n    s.albedo = albedo;\n    s.id = id;\n    return ShadeFragment(s, time);\n}";
-    else
-        out += "    return ShadeFragment(normal, uv, albedo, time);\n}";
-    return out;
+        return out + surface + "    return ShadeFragment(s, time);\n}";
+    return out + "    return ShadeFragment(normal, uv, albedo, time);\n}";
 }
 
 // "_NoiseTex" -> "Noise"
@@ -1390,7 +1477,7 @@ bool extractPortable(const std::string& source, std::string& portable, std::stri
     while (!portable.empty() && (portable.back() == '\n' || portable.back() == '\r')) portable.pop_back();
 
     const std::string code = stripComments(portable);
-    for (const char* name : {"ShadyInstance", "ComputeInstance", "DisplaceVertex", "ShadeFragment"})
+    for (const char* name : {"ShadyInstance", "ComputeInstance", "DisplaceVertex", definesLitSurface(code) ? "LitSurface" : "ShadeFragment"})
         if (code.find(name) == std::string::npos) {
             error = std::string("the portable section must define ") + name;
             return false;
@@ -1434,9 +1521,10 @@ ExportResult writeShader(ExportTarget target, const std::string& source, const f
     for (float channel : params.baseColor) color += (color.empty() ? "" : ", ") + number(channel);
     // @PORTABLE@ goes last so user code is never searched for placeholders.
     const std::string code = stripComments(portable);
-    const bool post = definesPostProcess(code);
+    const bool post = definesPostProcess(code), lit = definesLitSurface(code);
     std::vector<std::pair<std::string, std::string>> values{
-        {"@UE_POST@", post ? kUnrealPostNotes : ""}, // these two contain other placeholders
+        {"@UE_POST@", post ? kUnrealPostNotes : ""}, // these three contain other placeholders
+        {"@UE_SHADE@", lit ? kUnrealLit : kUnrealUnlit},
         {"@CS_POST_METHODS@", post ? kUnityPostMethods : ""},
         {"@UE_SCENE@", target != ExportTarget::Unreal ? "" : std::string(kUnrealColor) + (post ? kUnrealScene : "")},
         {"@NAME@", name},
@@ -1471,6 +1559,11 @@ ExportResult writeShader(ExportTarget target, const std::string& source, const f
         {"@UNITY_QUEUE@", blended ? "\"RenderType\" = \"Transparent\" \"Queue\" = \"Transparent\"" : "\"RenderType\" = \"Opaque\" \"Queue\" = \"Geometry\""},
         {"@UNITY_CULL@", scene.cull == Cull::None ? "Off" : kCullNames[int(scene.cull)]},
         {"@UNITY_BLEND@", !blended ? "" : std::string("            Blend SrcAlpha ") + (scene.blend == Blend::Alpha ? "OneMinusSrcAlpha" : "One") + "\n            ZWrite Off\n"},
+        {"@UNITY_LIBRARY@", lit ? "Lighting" : "Core"},
+        {"@UNITY_LIGHTS@", lit ? kUnityLights : ""},
+        {"@UNITY_FRAG@", lit ? kUnityLit : kUnityUnlit},
+        {"@GODOT_UNSHADED@", lit ? "" : "unshaded, "},
+        {"@GODOT_SHADE@", lit ? kGodotLit : kGodotUnlit},
         {"@GODOT_CULL@", scene.cull == Cull::None ? "cull_disabled" : scene.cull == Cull::Back ? "cull_back" : "cull_front"},
         {"@GODOT_BLEND@", !blended ? "" : scene.blend == Blend::Alpha ? ", blend_mix" : ", blend_add"},
         {"@GODOT_COMMENT@", single ? "" : "    // MultiMesh custom data carries the extrusion and the instance number; COLOR carries the tint.\n"},
@@ -1478,7 +1571,7 @@ ExportResult writeShader(ExportTarget target, const std::string& source, const f
         {"@GODOT_ID@", single ? "0" : "int(INSTANCE_CUSTOM.y)"},
         {"@GODOT_EXTRUDE@", single ? "extrude_amount" : "INSTANCE_CUSTOM.x"},
         {"@GODOT_SCALE@", single ? " * instance_scale" : ""},
-        {"@GODOT_ALPHA@", blended ? "    ALPHA = color.a;\n" : ""},
+        {"@GODOT_ALPHA@", !blended ? "" : lit ? "    ALPHA = m.alpha;\n" : "    ALPHA = color.a;\n"},
         {"@UNITY_SORT_PRAGMA@", sorted ? "#pragma kernel Sort\n" : ""},
         {"@UNITY_SORT_KERNEL@", sorted ? kUnitySort : ""},
         {"@UNITY_ORDER@", sorted ? "    StructuredBuffer<uint> _Order;\n" : ""},

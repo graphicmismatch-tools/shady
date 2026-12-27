@@ -66,6 +66,43 @@ masks and other data. The macro is defined in the default shader.
 The functions work in every stage. `ComputeInstance`, `DisplaceVertex` and `DisplaceNormal` read the
 full-size image, because only fragment shaders can pick a mip level.
 
+## Engine lighting
+
+`ShadeFragment` returns a finished color, so the engine's lights do not change it. Define `LitSurface` in the portable
+section to describe the surface instead, and leave the light to the engine:
+
+```slang
+ShadyMaterial LitSurface(ShadySurface s, float time)
+{
+    ShadyMaterial m;
+    m.color = s.albedo;
+    m.emission = float3(0.0, 0.0, 0.0);
+    m.normal = normalize(s.normal);
+    m.metallic = 0.0;
+    m.roughness = 0.5;
+    m.alpha = 1.0;
+    return m;
+}
+```
+
+| Member | Meaning |
+|--------|---------|
+| `color` | Linear. The color of metal's reflections, or of anything else's surface |
+| `emission` | Linear. Light the object gives off itself, added to the rest |
+| `normal` | World space. Bend it for bumps |
+| `metallic` | 0 or 1 |
+| `roughness` | 0 is a mirror, 1 is matte |
+| `alpha` | Counts when *Blend* is not *Opaque* |
+
+Set all of them. `ShadeFragment` is not used then, and you can delete it. `s.normal` points towards the camera on back
+faces too.
+
+Shady shows the surface under one sun and an even sky, without shadows or reflections. This is a rough guide: the
+engine's lights decide the final look. `SHADY_LIT` is defined while the function exists.
+
+A shader made before version 0.5 also needs the `ShadyMaterial` struct in its portable section. For the preview, copy
+`PreviewLight` and `fragmentMain` from the default shader too.
+
 ## Post-processing
 
 Define this in the portable section, and Shady draws the scene to a texture first:
@@ -138,7 +175,7 @@ stage separately and passes the right slots as macros:
 | `SHADY_INSTANCES_BINDING`, `SHADY_ORDER_BINDING`, `SHADY_ORDER_IN` | Slots of `_Instances` and `_Order` |
 | `SHADY_TEXTURE_SET`, `SHADY_TEXTURE_SPACE` | Slot of the textures, used by `SHADY_TEXTURE` |
 | `SHADY_STAGE_VERTEX`, `SHADY_STAGE_FRAGMENT`, `SHADY_STAGE_COMPUTE`, `SHADY_STAGE_POST` | Defined while compiling that stage |
-| `SHADY_POST` | Defined in every stage if there is a `PostProcess` function |
+| `SHADY_POST`, `SHADY_LIT` | Defined in every stage if there is a `PostProcess` or `LitSurface` function |
 
 Shady's own editor knows these macros. Other editors will report them as undefined.
 

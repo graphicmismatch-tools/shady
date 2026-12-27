@@ -24,10 +24,10 @@ namespace {
 // From 2026-07-28 on, every request names its version. Before that, clients started with `initialize`.
 constexpr const char* kModernVersion = "2026-07-28";
 constexpr const char* kLegacyVersions[] = {"2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"};
-constexpr const char* kServerInfo = R"({"name": "shady", "title": "Shady", "version": "0.4.0"})";
+constexpr const char* kServerInfo = R"({"name": "shady", "title": "Shady", "version": "0.5.0"})";
 constexpr const char* kInstructions =
     "Shady is a workbench for .slang shaders: a compute pass places instances of a mesh, vertex and fragment draw them, and an optional "
-    "PostProcess changes the image. A .shady project holds one or more shaders, each with its own mesh, textures and values. "
+    "PostProcess changes the image. An optional LitSurface lets the engine light the object. A .shady project holds one or more shaders, each with its own mesh, textures and values. "
     "Read the docs page '2-shader-contract' before writing a shader. Then: create_project or list_projects, write_shader, which reports compile "
     "errors, and render to look at the result. If the person has the project open in Shady, it picks up the changes.";
 
@@ -186,7 +186,7 @@ void change(Project& project, const Json& settings, const fs::path& folder) {
 std::string compileReport(Document& document) {
     const CompileResult result = check(document);
     if (!result.ok) throw Failure{utf8(document.settings.shader) + " does not compile:\n" + result.log};
-    std::string out = "Compiled " + utf8(document.settings.shader.filename()) + (result.hasCompute ? ", with" : ", without") + " a compute pass" + (result.hasPost ? " and PostProcess" : "") + ".\n" + result.log;
+    std::string out = "Compiled " + utf8(document.settings.shader.filename()) + (result.hasCompute ? ", with" : ", without") + " a compute pass" + (result.hasPost ? " and PostProcess" : "") + (result.hasLit ? ", lit by the engine" : "") + ".\n" + result.log;
     const char* const types[] = {"float", "int", "uint", "bool", "matrix"};
     for (const ShaderField& field : document.settings.params.fields) {
         const auto value = document.settings.params.value(field);

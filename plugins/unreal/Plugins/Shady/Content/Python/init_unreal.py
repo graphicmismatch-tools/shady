@@ -9,7 +9,7 @@ import time
 import unreal
 
 PROJECT = unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_dir()).rstrip("/")
-HELLO = {"protocol": 1, "engine": "Unreal", "name": os.path.basename(PROJECT), "path": PROJECT,
+HELLO = {"protocol": 2, "engine": "Unreal", "name": os.path.basename(PROJECT), "path": PROJECT,
          "version": unreal.SystemLibrary.get_engine_version().split("-")[0]}
 # The mailbox shared with Shady.
 BOX = os.path.join(os.path.expanduser("~"), ".shady", "bridge", "unreal-" + hashlib.md5(PROJECT.encode()).hexdigest())
@@ -32,7 +32,7 @@ class Graph:
             node.set_editor_property(name, value)
         return node
 
-    def custom(self, size, code, **inputs):
+    def custom(self, size, code, outputs={}, **inputs):
         # Unreal writes defines into the shader as they are. That puts the functions right into the
         # material, so it needs no shader folder and no C++.
         define = unreal.CustomDefine()
@@ -44,7 +44,13 @@ class Graph:
             pin = unreal.CustomInput()
             pin.set_editor_property("input_name", name)
             pins.append(pin)
-        node = self.node("Custom", code=self.assign + code, additional_defines=[define], inputs=pins,
+        extra = []
+        for name, count in outputs.items():
+            pin = unreal.CustomOutput()
+            pin.set_editor_property("output_name", name)
+            pin.set_editor_property("output_type", getattr(unreal.CustomMaterialOutputType, "CMOT_FLOAT%d" % count))
+            extra.append(pin)
+        node = self.node("Custom", additional_outputs=extra, code=self.assign + code, additional_defines=[define], inputs=pins,
                          output_type=getattr(unreal.CustomMaterialOutputType, "CMOT_FLOAT%d" % size))
         for name, (source, output) in inputs:
             if not MEL.connect_material_expressions(source, output, node, name):
@@ -119,7 +125,7 @@ def build_surface(info, folder, textures, code):
     material = make_material(folder, "M_" + name)
     blend = {"Opaque": unreal.BlendMode.BLEND_OPAQUE, "Alpha": unreal.BlendMode.BLEND_TRANSLUCENT,
              "Additive": unreal.BlendMode.BLEND_ADDITIVE}[info["blend"]]
-    for key, value in dict(shading_model=unreal.MaterialShadingModel.MSM_UNLIT, blend_mode=blend,
+    for key, value in dict(shading_model=unreal.MaterialShadingModel.MSM_DEFAULT_LIT if info["lit"] else unreal.MaterialShadingModel.MSM_UNLIT, blend_mode=blend,
                            two_sided=info["cull"] == "None").items():
         material.set_editor_property(key, value)
     MEL.set_base_material_usage(material, unreal.MaterialUsage.MATUSAGE_INSTANCED_STATIC_MESHES)
@@ -154,21 +160,35 @@ def build_surface(info, folder, textures, code):
     interpolate = lambda source: g.chain(source, g.node("VertexInterpolator"))
     world_normal = interpolate(to_world(g.custom(3, instance + "return NewNormal.xzy;", **vertex)))
     tint = interpolate(g.custom(3, instance + "return Inst.colorExtrude.rgb;", **vertex))
-    pixel = g.custom(4, "float3 Albedo = Tint * Base.rgb * SampleMain(UV).rgb;\n"
-                        "float4 Result = ShadyShade(Position.xzy / 100.0, World.xzy / 100.0, NormalWS.xzy, View.xzy, UV, Albedo, uint(Id + 0.5), Time);\n"
-                        "return float4(ShadyToWorking(Result.rgb), Result.a);",
-                     Id=interpolate(index), Position=interpolate(position), World=g.node("WorldPosition"), NormalWS=world_normal,
-                     View=g.node("CameraVectorWS"), UV=uv, Tint=tint, Time=vertex["Time"],
-                     Base=(g.node("VectorParameter", parameter_name="BaseColor", default_value=unreal.LinearColor(*info["color"])), "RGBA"))
-    rgb = g.chain(pixel, g.node("ComponentMask", r=True, g=True, b=True, a=False))
-    # Unreal scales everything by the view's exposure. Undone here, so that 1 is as bright as in Shady.
+    surface = dict(Id=interpolate(index), Position=interpolate(position), World=g.node("WorldPosition"), NormalWS=world_normal,
+                   View=g.node("CameraVectorWS"), UV=uv, Tint=tint, Time=vertex["Time"],
+                   Base=(g.node("VectorParameter", parameter_name="BaseColor", default_value=unreal.LinearColor(*info["color"])), "RGBA"))
+    albedo = "float3 Albedo = Tint * Base.rgb * SampleMain(UV).rgb;\n"
+    arguments = "(Position.xzy / 100.0, World.xzy / 100.0, NormalWS.xzy, View.xzy, UV, Albedo, uint(Id + 0.5), Time);\n"
+    if info["lit"]:
+        material.set_editor_property("tangent_space_normal", False)
+        material.set_editor_property("translucency_lighting_mode", unreal.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING)
+        pixel = g.custom(3, albedo + "NormalWS *= Side;\nShadyMaterial M = ShadyLight" + arguments +
+                         "OutColor = ShadyToWorking(M.color);\nOutNormal = normalize(M.normal).xzy;\nOutMetallic = M.metallic;\n"
+                         "OutRoughness = M.roughness;\nOutAlpha = M.alpha;\nreturn ShadyToWorking(M.emission);",
+                         outputs=dict(OutColor=3, OutNormal=3, OutMetallic=1, OutRoughness=1, OutAlpha=1),
+                         Side=g.node("TwoSidedSign"), **surface)
+        for output, target in dict(OutColor="BASE_COLOR", OutNormal="NORMAL", OutMetallic="METALLIC", OutRoughness="ROUGHNESS").items():
+            if not MEL.connect_material_property(pixel, output, getattr(unreal.MaterialProperty, "MP_" + target)):
+                raise RuntimeError("cannot connect " + output)
+        rgb = g.chain(pixel, g.node("ComponentMask", r=True, g=True, b=True, a=False))
+        alpha = (pixel, "OutAlpha")
+    else:
+        pixel = g.custom(4, albedo + "float4 Result = ShadyShade" + arguments + "return float4(ShadyToWorking(Result.rgb), Result.a);", **surface)
+        rgb = g.chain(pixel, g.node("ComponentMask", r=True, g=True, b=True, a=False))
+        alpha = (g.chain(pixel, g.node("ComponentMask", r=False, g=False, b=False, a=True)), "")
+    # Unreal scales everything by the view's exposure. Undone here, so that 1 is as bright as in Shady. The lights keep it.
     steady = g.node("EyeAdaptationInverse")
     for source, pin in zip((rgb, scalar("IgnoreExposure", 1.0)), MEL.get_material_expression_input_names(steady)):
         g.chain(source, steady, pin)
     MEL.connect_material_property(steady, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
     if info["blend"] != "Opaque":
-        alpha = g.chain(pixel, g.node("ComponentMask", r=False, g=False, b=False, a=True))
-        MEL.connect_material_property(alpha, "", unreal.MaterialProperty.MP_OPACITY)
+        MEL.connect_material_property(*alpha, unreal.MaterialProperty.MP_OPACITY)
     return finish(material, folder)
 
 
@@ -222,6 +242,9 @@ def build_blueprint(info, folder, mesh, material, post):
         shape.set_editor_property("num_custom_data_floats", 1)
         # The material moves the instances, and Unreal cannot know how far.
         shape.set_editor_property("bounds_scale", 1000.0)
+        # Distance fields and ray tracing would see all of them in one place, darkening the ground there.
+        shape.set_editor_property("affect_distance_field_lighting", False)
+        shape.set_editor_property("visible_in_ray_tracing", False)
         shape.set_collision_enabled(unreal.CollisionEnabled.NO_COLLISION)
         if shape.get_instance_count() != info["count"]:
             shape.clear_instances()

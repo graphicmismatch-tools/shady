@@ -49,6 +49,16 @@ struct ShadySurface
     uint id;
 };
 
+struct ShadyMaterial // what LitSurface returns
+{
+    float3 color;    // linear
+    float3 emission; // linear: light the object gives off itself
+    float3 normal;   // world space
+    float metallic;  // 0 or 1
+    float roughness; // 0 = mirror, 1 = matte
+    float alpha;
+};
+
 // Compute stage: lay instances out on a grid with a travelling wave.
 // previous is what this returned for the same instance on the last frame.
 ShadyInstance ComputeInstance(ShadyCompute c, ShadyInstance previous)
@@ -97,6 +107,20 @@ float4 ShadeFragment(ShadySurface s, float time)
     float diffuse = saturate(dot(normalize(s.normal), lightDirection));
     return float4(s.albedo * lerp(_Ambient, 1.0, diffuse), 1.0);
 }
+
+// Optional: define this instead of using ShadeFragment, and the engine's lights and shadows act on
+// the object. The preview shows it under a simple sun.
+// ShadyMaterial LitSurface(ShadySurface s, float time)
+// {
+//     ShadyMaterial m;
+//     m.color = s.albedo;
+//     m.emission = float3(0.0, 0.0, 0.0);
+//     m.normal = normalize(s.normal);
+//     m.metallic = 0.0;
+//     m.roughness = 0.5;
+//     m.alpha = 1.0;
+//     return m;
+// }
 
 // Optional: define this to process the finished image. SceneDepth is the distance from the camera.
 // float3 PostProcess(float2 uv, float2 texel, float time) { return SceneColor(uv); }
@@ -229,8 +253,30 @@ float3 LinearToSrgb(float3 c)
     return select(c <= 0.0031308, c * 12.92, 1.055 * pow(c, 1.0 / 2.4) - 0.055);
 }
 
+#ifdef SHADY_LIT // set when LitSurface is defined
+
+// Stands in for the engine's lighting: one sun and an even sky, without shadows or reflections.
+float3 PreviewLight(ShadyMaterial m, float3 view)
+{
+    float3 normal = normalize(m.normal);
+    float3 light = normalize(float3(0.4, 0.8, 0.5));
+    float3 middle = normalize(light + view);
+    float nl = saturate(dot(normal, light));
+    float nv = saturate(dot(normal, view)) + 0.0001;
+    float nh = saturate(dot(normal, middle));
+    float a = max(m.roughness * m.roughness, 0.002);
+    float3 diffuse = m.color * (1.0 - m.metallic);
+    float3 mirror = lerp(float3(0.04, 0.04, 0.04), m.color, m.metallic);
+    float3 fresnel = mirror + (1.0 - mirror) * pow(1.0 - saturate(dot(view, middle)), 5.0);
+    float spread = nh * nh * (a * a - 1.0) + 1.0;
+    float highlight = a * a / (spread * spread) * 0.5 / lerp(2.0 * nl * nv, nl + nv, a); // GGX
+    return m.emission + (diffuse + highlight * fresnel) * nl + (diffuse + mirror) * (0.25 + 0.1 * normal.y);
+}
+
+#endif
+
 [shader("fragment")]
-float4 fragmentMain(Varyings input) : SV_Target
+float4 fragmentMain(Varyings input, bool front : SV_IsFrontFace) : SV_Target
 {
     ShadySurface s;
     s.objectPosition = input.objectPosition;
@@ -240,7 +286,13 @@ float4 fragmentMain(Varyings input) : SV_Target
     s.uv = input.uv;
     s.albedo = input.color * _BaseColor.rgb * SampleMain(input.uv).rgb;
     s.id = input.id;
+#ifdef SHADY_LIT
+    if (!front) s.normal = -s.normal;
+    ShadyMaterial m = LitSurface(s, _Time);
+    float4 color = float4(PreviewLight(m, s.view), m.alpha);
+#else
     float4 color = ShadeFragment(s, _Time);
+#endif
 #ifdef SHADY_POST
     return color; // postMain does the encoding
 #else

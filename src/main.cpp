@@ -127,7 +127,7 @@ struct App {
             hasCompute = result.hasCompute;
             applyInterface(params, result);
             print("Compiled " + utf8(file.filename()) + (hasCompute ? " (compute, vertex, fragment" : " (vertex, fragment") +
-                  (result.hasPost ? ", post)" : ")"));
+                  (result.hasPost ? ", post" : "") + (result.hasLit ? ", lit)" : ")"));
             syncTextures();
         }
         if (compileAgain) {

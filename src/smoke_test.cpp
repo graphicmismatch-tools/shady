@@ -218,6 +218,27 @@ int runSmokeTest(GpuBackend& gpu, const fs::path& outDir) {
     SDL_DestroySurface(post);
     check(corner[0] == 0 && corner[1] == 0 && corner[2] == 255, "post pass covers the background");
 
+    // Lit: a glowing red surface. ShadeFragment may be left out then.
+    std::string lit = source;
+    const std::string glow = "ShadyMaterial LitSurface(ShadySurface s, float time)\n{\n    ShadyMaterial m;\n    m.color = float3(0.0, 0.0, 0.0);\n"
+                             "    m.emission = float3(1.0, 0.0, 0.0);\n    m.normal = s.normal;\n    m.metallic = 0.0;\n    m.roughness = 1.0;\n    m.alpha = 1.0;\n    return m;\n}\n";
+    edit(lit, "// @portable-end", glow);
+    edit(lit, "float4 ShadeFragment(", "float4 Unused(", Instead);
+    const CompileResult glows = compileShader(lit, file, gpu.shaderFormat);
+    if (!glows.log.empty()) std::printf("%s\n", glows.log.c_str());
+    const auto shine = glows.ok && gpu.setShader(glows, error) ? centerPixel("lit.bmp") : std::array{0, 0, 0};
+    check(glows.hasLit && !good.hasLit && shine[0] == 255 && shine[1] < 100 && shine[1] == shine[2], "LitSurface replaces ShadeFragment");
+    const std::pair<ExportTarget, const char*> litFiles[] = {{ExportTarget::Unity, "unity/lit.shader"}, {ExportTarget::Unreal, "unreal/README.md"}, {ExportTarget::Godot, "godot/lit.gdshader"}};
+    for (const auto& [target, written] : litFiles) {
+        auto calls = [&](const std::string& text) {
+            const bool ok = exportShader(target, text, outDir / "lit.slang", params, options, outDir / "out").ok;
+            std::ifstream stream(outDir / "out" / "lit" / written, std::ios::binary);
+            const std::string all(std::istreambuf_iterator<char>(stream), {});
+            return std::pair(ok && all.find("ShadyLight(") != std::string::npos, ok && all.find("ShadyShade(") != std::string::npos);
+        };
+        check(calls(lit) == std::pair(true, false) && calls(source) == std::pair(false, true), "export is lit by the engine only with LitSurface");
+    }
+
     // Blending: half of white over a black background, in the preview's sRGB values.
     options.runCompute = false;
     options.mesh = MeshKind::Quad;
@@ -459,8 +480,8 @@ Connections: {
           "bridge plugin is installed and enabled once");
     put(game / "Packages" / "manifest.json", "com.unity.render-pipelines.universal");
     for (const char* engine : {"Unity", "Unreal", "Godot"})
-        put(mail / engine / "project.json", std::string("{\"protocol\": 1, \"engine\": \"") + engine + "\", \"name\": \"game\", \"version\": \"1\", \"path\": \"" + game.generic_string() + "\"}");
-    put(mail / "closed" / "project.json", "{\"protocol\": 1, \"engine\": \"Godot\"}");
+        put(mail / engine / "project.json", std::string("{\"protocol\": 2, \"engine\": \"") + engine + "\", \"name\": \"game\", \"version\": \"1\", \"path\": \"" + game.generic_string() + "\"}");
+    put(mail / "closed" / "project.json", "{\"protocol\": 2, \"engine\": \"Godot\"}");
     fs::last_write_time(mail / "closed" / "project.json", fs::file_time_type::clock::now() - std::chrono::minutes(1));
     std::vector<BridgeProject> connected = connectedProjects(mail);
     bool delivered = connected.size() == 3;

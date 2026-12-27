@@ -12,7 +12,7 @@ using Object = UnityEngine.Object;
 [InitializeOnLoad]
 static class ShadyBridge
 {
-    [Serializable] class Hello { public int protocol = 1; public string engine = "Unity", name, path, version; }
+    [Serializable] class Hello { public int protocol = 2; public string engine = "Unity", name, path, version; }
     [Serializable] class Reply { public bool ok; public string message; }
     [Serializable] class Texture { public string name, file; public bool linear; }
     [Serializable] class Manifest { public string name, version; public bool post, instances; public Texture[] textures; }
