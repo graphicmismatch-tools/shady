@@ -44,6 +44,8 @@ scene settings and camera. The Projects window (`Ctrl+P`) creates projects and l
 - `Ctrl+S` saves both files. Moving the camera does not count as an unsaved change, but it is stored
   when you save.
 - *File > Save Project As* turns the shader that is open into a project.
+- A project can have several shaders, shown as tabs above the editor. **+** adds one; right-click a tab to remove it.
+  Each has its own mesh, textures, values and camera. Saving saves all of them.
 - You can still open a `.slang` file on its own. Its settings are then not saved.
 - The default shader cannot be overwritten by accident: saving it asks for a new project.
 

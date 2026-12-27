@@ -46,6 +46,8 @@ jobs:
           cmake --install build --config Release --component shady --prefix "$name"
           if [ "$RUNNER_OS" = Windows ]; then 7z a "$name.zip" "$name" > /dev/null
           else tar czf "$name.tar.gz" "$name"; fi
+          # The bridge plugins on their own, for installing them by hand.
+          if [ "$RUNNER_OS" = Linux ]; then (cd plugins && zip -r ../shady-engine-plugins.zip .); fi
       # Runs the packaged copy from another folder, so it also proves the package is complete.
       - name: Smoke test
         run: |

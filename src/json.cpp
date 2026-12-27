@@ -122,3 +122,29 @@ std::string jsonQuote(const std::string& text) {
     }
     return out + "\"";
 }
+
+std::string writeJson(const Json& value) {
+    switch (value.type) {
+    case Json::Null: return "null";
+    case Json::Bool: return value.number != 0 ? "true" : "false";
+    case Json::String: return jsonQuote(value.text);
+    case Json::Number: {
+        char text[32];
+        for (int digits = 6; digits <= 17; ++digits) { // shortest form that reads back the same
+            SDL_snprintf(text, sizeof text, "%.*g", digits, value.number);
+            if (std::strtod(text, nullptr) == value.number) break;
+        }
+        return text;
+    }
+    case Json::Array:
+    case Json::Object: break;
+    }
+    const bool object = value.type == Json::Object;
+    std::string out = object ? "{" : "[";
+    for (size_t i = 0; i < value.items.size(); ++i) {
+        if (i) out += ", ";
+        if (object) out += jsonQuote(value.names[i]) + ": ";
+        out += writeJson(value.items[i]);
+    }
+    return out + (object ? "}" : "]");
+}

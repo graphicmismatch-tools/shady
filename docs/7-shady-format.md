@@ -34,13 +34,29 @@ shader, mesh and textures stay separate files.
 
 | Key | Contents |
 |-----|----------|
-| `shady` | Format version. Shady refuses files from a newer version |
+| `shady` | Format version: 1 with one shader, 2 with several. Shady refuses files from a newer version |
 | `shader`, `meshFile`, `texture` | Paths relative to the `.shady` file. Only `shader` is required |
 | `texture`, `textures` | `_MainTex`, and all other textures by name |
 | `blend`, `cull` | `Opaque`, `Alpha` or `Additive`; `None`, `Back` or `Front` |
 | `mesh` | `Cube`, `Sphere`, `Quad`, `Plane` or `Custom` |
 | `camera` | Yaw and pitch in radians, then distance |
+| `sendInstances` | `false`: the [bridge](3-exporting.md#with-or-without-instances) makes one ordinary object. Left out otherwise |
 | `parameters` | Your own parameters that differ from their default, always as four numbers |
+
+A project with several shaders has a list. Each entry has all the keys above, except `shady`:
+
+```json
+{
+  "shady": 2,
+  "active": 1,
+  "shaders": [
+    {"shader": "waves.slang", "mesh": "Plane"},
+    {"shader": "foam.slang", "mesh": "Quad", "instances": 200}
+  ]
+}
+```
+
+`active` is the shader to show first, counted from 0.
 
 Colors are sRGB, as picked. Values that are missing or out of range use the default. Keys that Shady does not know
 are dropped the next time it saves.

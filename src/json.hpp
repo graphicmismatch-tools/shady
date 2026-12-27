@@ -21,4 +21,7 @@ struct Json {
 // False if the text is malformed. Anything after the first value is ignored.
 bool parseJson(const std::string& text, Json& out);
 
+// On one line.
+std::string writeJson(const Json& value);
+
 std::string jsonQuote(const std::string& text);

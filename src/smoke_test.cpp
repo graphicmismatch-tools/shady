@@ -1,14 +1,18 @@
 #include "smoke_test.hpp"
 
+#include "bridge.hpp"
 #include "camera.hpp"
 #include "exporters.hpp"
 #include "editor.hpp"
 #include "help.hpp"
+#include "json.hpp"
 #include "language_server.hpp"
+#include "mcp.hpp"
 #include "project.hpp"
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <fstream>
@@ -376,16 +380,31 @@ Connections: {
     project.scene.subdivision = 3;
     project.scene.blend = Blend::Additive;
     project.scene.cull = Cull::Back;
-    const std::string saved = writeProject(project, outDir / "p");
+    project.scene.sendInstances = false;
+    const std::string saved = writeProject({project}, 0, outDir / "p");
+    std::vector<Project> several;
+    size_t shown = 9;
+    auto read = [&](const std::string& text, const fs::path& folder, Project& first) {
+        if (!readProject(text, folder, several, shown, error)) return false;
+        first = several[0];
+        return true;
+    };
     Project loaded;
-    check(readProject(saved, outDir / "p", loaded, error) && writeProject(loaded, outDir / "p") == saved &&
+    check(read(saved, outDir / "p", loaded) && several.size() == 1 && shown == 0 && !loaded.scene.sendInstances && writeProject({loaded}, 0, outDir / "p") == saved &&
               loaded.shader == project.shader && loaded.mesh == project.mesh && loaded.params.scale == project.params.scale &&
               loaded.params.custom == project.params.custom && !loaded.fitMesh &&
               loaded.textures == project.textures && loaded.scene.subdivision == 3 && loaded.scene.blend == Blend::Additive && loaded.scene.cull == Cull::Back, "project survives saving and loading");
     check(saved.find("../models/m.obj") != std::string::npos, "project paths are relative");
-    check(!readProject("{}", outDir, loaded, error) && !readProject("", outDir, loaded, error) &&
-              !readProject(R"({"shady": 2, "shader": "a"})", outDir, loaded, error), "other files are not projects");
-    check(readProject(R"({"shady":1,"shader":"a","instances":1e99,"scale":"x","camera":[1,9,0],"parameters":{"_A":[1e300,2,3,4,5,6]}})", outDir, loaded, error) &&
+    Project second = project;
+    second.shader = outDir / "p" / "b.slang";
+    second.params.custom.clear();
+    const std::string both = writeProject({project, second}, 1, outDir / "p");
+    check(read(both, outDir / "p", loaded) && several.size() == 2 && shown == 1 && several[1].shader == second.shader && loaded.params.custom == project.params.custom &&
+              writeProject(several, shown, outDir / "p") == both, "a project keeps several shaders");
+    check(!read("{}", outDir, loaded) && !read("", outDir, loaded) && !read(R"({"shady": 3, "shader": "a"})", outDir, loaded) &&
+              !read(R"({"shady": 2, "shaders": []})", outDir, loaded) && !read(R"({"shady": 2, "shaders": [{}]})", outDir, loaded), "other files are not projects");
+    check(read(R"({"shady":2,"active":7,"shaders":[{"shader":"a"}]})", outDir, loaded) && shown == 0, "the active shader exists");
+    check(read(R"({"shady":1,"shader":"a","instances":1e99,"scale":"x","camera":[1,9,0],"parameters":{"_A":[1e300,2,3,4,5,6]}})", outDir, loaded) &&
               loaded.params.instanceCount == 1000 && loaded.params.scale == 1 && loaded.camera.pitch < 1.6f && loaded.camera.distance == 0.5f &&
               loaded.params.custom["_A"] == std::array<float, 4>{0, 2, 3, 4}, "out of range project values are contained");
     std::error_code ec;
@@ -420,6 +439,93 @@ Connections: {
     check(exported(old, "return ComputeInstance(id, count, time, spread, extrude);") && exported(old, "return DisplaceVertex(position, normal, extrude, time);") &&
               exported(old, "return ShadeFragment(normal, uv, albedo, time);") && exported(source, "return ComputeInstance(c, previous);") &&
               exported(source, "return DisplaceVertex(v, time);") && exported(source, "return ShadeFragment(s, time);"), "exports call old and new signatures");
+
+    // The bridge, with this test in place of the plugins.
+    const fs::path mail = outDir / "bridge", game = outDir / "game";
+    fs::remove_all(mail);
+    fs::remove_all(game);
+    auto put = [](const fs::path& path, const std::string& text) {
+        fs::create_directories(path.parent_path());
+        std::ofstream(path, std::ios::binary) << text;
+    };
+    auto get = [](const fs::path& path) {
+        std::ifstream stream(path, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(stream), {});
+    };
+    check(!installBridge(outDir).ok, "bridge plugin needs an engine project");
+    put(game / "project.godot", "[editor_plugins]\n\nenabled=PackedStringArray(\"res://addons/other/plugin.cfg\")\n");
+    const bool installed = installBridge(game).ok && installBridge(game).ok && fs::exists(game / "addons" / "shady" / "plugin.gd");
+    check(installed && get(game / "project.godot") == "[editor_plugins]\n\nenabled=PackedStringArray(\"res://addons/shady/plugin.cfg\", \"res://addons/other/plugin.cfg\")\n",
+          "bridge plugin is installed and enabled once");
+    put(game / "Packages" / "manifest.json", "com.unity.render-pipelines.universal");
+    for (const char* engine : {"Unity", "Unreal", "Godot"})
+        put(mail / engine / "project.json", std::string("{\"protocol\": 1, \"engine\": \"") + engine + "\", \"name\": \"game\", \"version\": \"1\", \"path\": \"" + game.generic_string() + "\"}");
+    put(mail / "closed" / "project.json", "{\"protocol\": 1, \"engine\": \"Godot\"}");
+    fs::last_write_time(mail / "closed" / "project.json", fs::file_time_type::clock::now() - std::chrono::minutes(1));
+    std::vector<BridgeProject> connected = connectedProjects(mail);
+    bool delivered = connected.size() == 3;
+    ShaderParams plain = params;
+    plain.textures = {{"_MainTex", 0, false}};
+    std::string versions[2];
+    for (int round = 0; round < 2; ++round, plain.scale += 1)
+        for (const BridgeProject& project : connected) {
+            const ExportResult sent = sendToBridge(project, source, file, plain, options, makeMesh(MeshKind::Cube), {{"_MainTex", resourcePath("docs/1-getting-started.md")}});
+            const fs::path box = project.box / "inbox" / "default_shader";
+            Json manifest;
+            delivered = delivered && sent.ok && parseJson(get(box / "shady.json"), manifest) && manifest["name"].text == "default_shader" &&
+                        manifest["textures"].items.size() == 1 && fs::exists(box / manifest["textures"].items[0]["file"].text) &&
+                        fs::exists(box / "default_shader.obj") && !fs::exists(project.box / "sending" / "default_shader");
+            if (!sent.ok) std::printf("      %s\n", sent.message.c_str());
+            versions[round] = manifest["version"].text;
+        }
+    check(delivered && versions[0] != versions[1], "bridge delivers shaders to open projects");
+    if (!connected.empty()) {
+        put(connected[0].box / "outbox" / "a.json", "{\"ok\": false, \"message\": \"line 3\"}");
+        const auto reply = bridgeReply(connected[0], "a");
+        check(reply && !reply->ok && reply->message.ends_with("error: line 3") && !bridgeReply(connected[0], "a"), "bridge passes on what the engine says");
+        // Without instances there is nothing to compute, and only a post pass needs a script.
+        SceneOptions one = options;
+        one.sendInstances = false;
+        bool ordinary = true;
+        for (const BridgeProject& project : connected) {
+            const fs::path box = project.box / "inbox" / "default_shader";
+            ordinary = ordinary && sendToBridge(project, source, file, plain, one, makeMesh(MeshKind::Cube), {}).ok &&
+                       get(box / "shady.json").find("\"instances\": false") != std::string::npos && !fs::exists(box / "default_shader.compute") &&
+                       !fs::exists(box / "default_shaderRenderer.cs") && !fs::exists(box / "default_shader.gd") && !fs::exists(box / "default_shader_compute.glsl") &&
+                       (project.engine != ExportTarget::Godot || (get(box / "default_shader.tscn").find("type=\"MeshInstance3D\"") != std::string::npos &&
+                                                                  get(box / "default_shader.gdshader").find("INSTANCE_CUSTOM") == std::string::npos));
+        }
+        check(ordinary, "bridge can leave out the instances");
+        connected[0].current = false;
+        check(!sendToBridge(connected[0], source, file, plain, options, {}, {}).ok, "an outdated bridge plugin is refused");
+    }
+
+    // MCP, with an old and a new client.
+    const fs::path mcpHome = fs::absolute(outDir) / "mcp";
+    fs::remove_all(mcpHome);
+    const std::string mcpProject = jsonQuote((mcpHome / "a" / "a.shady").generic_string());
+    Json answer;
+    auto ask = [&](const std::string& method, const std::string& arguments) {
+        answer = {};
+        const std::string text = answerMcp("{\"jsonrpc\": \"2.0\", \"id\": \"x\", \"method\": \"" + method + "\", \"params\": {" + arguments + "}}");
+        return text.find('\n') == std::string::npos && parseJson(text, answer) && answer["id"].text == "x" && answer["result"].type == Json::Object;
+    };
+    auto tool = [&](const char* name, const std::string& arguments) {
+        return ask("tools/call", std::string("\"name\": \"") + name + "\", \"arguments\": {" + arguments + "}") && answer["result"]["isError"].number == 0;
+    };
+    const std::string modern = R"("_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}})";
+    check(ask("initialize", R"("protocolVersion": "2025-06-18")") && answer["result"]["protocolVersion"].text == "2025-06-18" && ask("tools/list", "") &&
+              answer["result"]["tools"].items.size() == 13 && answer["result"]["resultType"].type == Json::Null && answerMcp(R"({"method": "notifications/initialized"})").empty(), "MCP handshake");
+    check(ask("server/discover", modern) && answer["result"]["supportedVersions"].items.size() == 1 && ask("tools/list", modern) && answer["result"]["resultType"].text == "complete" &&
+              !ask("tools/list", R"("_meta": {"io.modelcontextprotocol/protocolVersion": "1900-01-01", "io.modelcontextprotocol/clientCapabilities": {}})") && answer["error"]["code"].number == -32022, "MCP without a handshake");
+    createProject(mcpHome, "a", source, error);
+    check(tool("add_shader", "\"project\": " + mcpProject + ", \"name\": \"b\"") && !tool("add_shader", "\"project\": " + mcpProject + ", \"name\": \"../b\"") &&
+              tool("update_project", "\"project\": " + mcpProject + R"(, "shader": "b", "settings": {"mesh": "Sphere", "instances": 7, "parameters": {"_Ambient": 1}})") &&
+              !tool("update_project", "\"project\": " + mcpProject + R"(, "settings": {"mush": 1})") && readProject(get(mcpHome / "a" / "a.shady"), mcpHome / "a", several, shown, error) &&
+              several.size() == 2 && several[1].scene.mesh == MeshKind::Sphere && several[1].params.instanceCount == 7 && several[1].params.custom["_Ambient"][0] == 1 &&
+              several[0].params.instanceCount == 1000, "MCP changes projects");
+    check(!tool("write_shader", "\"project\": " + mcpProject + R"(, "shader": "b", "source": "oops")") && answer["result"]["content"].items[0]["text"].text.find("error") != std::string::npos &&
+              tool("write_shader", "\"project\": " + mcpProject + ", \"shader\": \"b\", \"source\": " + jsonQuote(source)) && !tool("compile", R"("project": "/missing.shady")"), "MCP reports compile errors");
 
     const auto blocks = parseMarkdown("---\nlayout: x\n---\nTitle\n===\ntwo\nlines\n- item\n  more\n\n```\n# code\n```\n|a|b|\n|-|-|\n");
     check(blocks.size() == 5 && blocks[0].kind == MarkdownBlock::Heading && blocks[1].text == "two lines" &&

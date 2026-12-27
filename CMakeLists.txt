@@ -64,7 +64,8 @@ target_link_libraries(imgui_sdl PUBLIC SDL3::SDL3-static)
 # --- App ----------------------------------------------------------------------
 add_executable(shady
   src/main.cpp src/gpu_backend.cpp src/compiler.cpp src/mesh.cpp src/exporters.cpp src/help.cpp src/smoke_test.cpp
-  src/editor.cpp src/language_server.cpp src/syntax.cpp src/json.cpp src/project.cpp)
+  src/editor.cpp src/language_server.cpp src/syntax.cpp src/json.cpp src/project.cpp src/bridge.cpp
+  src/headless.cpp src/mcp.cpp)
 target_link_libraries(shady PRIVATE imgui_sdl ufbx)
 target_compile_definitions(shady PRIVATE
   SLANGC_EXECUTABLE="${slangc_path}"
@@ -79,7 +80,7 @@ endif()
 # --- Self-contained folder: cmake --install build --component shady --prefix <dir>
 install(TARGETS shady RUNTIME DESTINATION . COMPONENT shady)
 install(FILES LICENSE README.md DESTINATION . COMPONENT shady)
-install(DIRECTORY shaders docs DESTINATION . COMPONENT shady)
+install(DIRECTORY shaders docs plugins DESTINATION . COMPONENT shady)
 install(FILES "${SDL3_SOURCE_DIR}/LICENSE.txt" DESTINATION licenses RENAME SDL3.txt COMPONENT shady)
 install(FILES "${imgui_SOURCE_DIR}/LICENSE.txt" DESTINATION licenses RENAME imgui.txt COMPONENT shady)
 install(FILES "${ufbx_SOURCE_DIR}/LICENSE" DESTINATION licenses RENAME ufbx.txt COMPONENT shady)

@@ -1,0 +1,15 @@
+{
+    "FileVersion": 3,
+    "Version": 1,
+    "VersionName": "1.0",
+    "FriendlyName": "Shady Bridge",
+    "Description": "Receives shaders from Shady and turns them into materials and Blueprints.",
+    "Category": "Rendering",
+    "CreatedBy": "Shady",
+    "EnabledByDefault": true,
+    "CanContainContent": true,
+    "Plugins": [
+        {"Name": "PythonScriptPlugin", "Enabled": true},
+        {"Name": "EditorScriptingUtilities", "Enabled": true}
+    ]
+}

@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-// Everything a .shady file stores. The shader, mesh and texture stay separate files; they are
+// What a .shady file stores for one shader. The shader, mesh and texture stay separate files; they are
 // written relative to the .shady file, so a project folder can be moved.
 struct Project {
     std::filesystem::path shader, mesh;                    // absolute; mesh may be empty
@@ -19,10 +19,12 @@ struct Project {
     bool fitMesh = true;
 };
 
-std::string writeProject(const Project& project, const std::filesystem::path& folder);
+// The text of a .shady file. `active` is the shader to show when it is opened.
+std::string writeProject(const std::vector<Project>& shaders, size_t active, const std::filesystem::path& folder);
 
 // Values that are missing or out of range fall back to defaults; false if it is not a project at all.
-bool readProject(const std::string& text, const std::filesystem::path& folder, Project& project, std::string& error);
+// `shaders` has at least one entry afterwards.
+bool readProject(const std::string& text, const std::filesystem::path& folder, std::vector<Project>& shaders, size_t& active, std::string& error);
 
 // Creates `parent`/`name`/ with a .slang holding `source` and a .shady next to it.
 // Never touches an existing folder. Returns the .shady path, or an empty path and `error`.
@@ -45,9 +47,10 @@ public:
     bool copyCurrent = false;
     std::string error;
 
+    std::vector<std::filesystem::path> recent; // newest first
+
 private:
     void store() const;
 
     std::filesystem::path listFile;
-    std::vector<std::filesystem::path> recent; // newest first
 };

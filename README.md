@@ -3,7 +3,8 @@
 [![build](https://github.com/graphicmismatch-tools/shady/actions/workflows/build.yml/badge.svg)](https://github.com/graphicmismatch-tools/shady/actions/workflows/build.yml)
 
 Shady is a small desktop workbench for live-testing `.slang` shaders: compute writes an instance buffer,
-vertex and fragment draw it, and an optional pass processes the image. Add your own parameters, textures and FBX, glTF or OBJ meshes, and keep it all in `.shady` projects. No geometry shaders, no node graph. Exports templates for Unity URP,
+vertex and fragment draw it, and an optional pass processes the image. Add your own parameters, textures and FBX, glTF or OBJ meshes, and keep it all in `.shady` projects. No geometry shaders, no node graph. Bridge plugins for Unity, Unreal and Godot
+receive a shader with one click and set it up as an object to drag into a scene. AI tools can use it through MCP. Exports templates for Unity URP,
 Unreal Engine and Godot 4.
 
 C++20, CMake, SDL3 (`SDL_GPU`: Vulkan, D3D12, Metal), Dear ImGui. `slangc` runs as a subprocess.
@@ -12,7 +13,8 @@ C++20, CMake, SDL3 (`SDL_GPU`: Vulkan, D3D12, Metal), Dear ImGui. `slangc` runs 
 
 Tagged versions are on the [releases page](https://github.com/graphicmismatch-tools/shady/releases);
 every [build](https://github.com/graphicmismatch-tools/shady/actions/workflows/build.yml) also attaches
-packages (GitHub sign-in needed). They include `slangc` and the documentation: unpack and run `shady`.
+packages (GitHub sign-in needed). They include `slangc`, the engine plugins and the documentation: unpack and run `shady`.
+`shady-engine-plugins.zip` has only the plugins, for installing them by hand.
 The binaries are not signed, so on macOS run `xattr -dr com.apple.quarantine <folder>` first, and on
 Windows choose *More info > Run anyway*.
 
@@ -108,6 +110,7 @@ are also readable here:
 - [Recipes](docs/5-recipes.md)
 - [Troubleshooting](docs/6-troubleshooting.md)
 - [The .shady format](docs/7-shady-format.md)
+- [AI tools (MCP)](docs/8-mcp.md)
 
 ## Test
 

@@ -48,6 +48,7 @@ struct SceneOptions {
     Cull cull = Cull::None;
     bool wireframe = false;
     bool runCompute = true; // off: a static CPU-filled grid is drawn instead
+    bool sendInstances = true; // off: the bridge makes one ordinary object; the preview stays the same
     SDL_FColor clearColor{0.06f, 0.07f, 0.09f, 1};
 };
 

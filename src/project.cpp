@@ -17,7 +17,7 @@ namespace fs = std::filesystem;
 
 namespace {
 
-constexpr int kFormatVersion = 1;
+constexpr int kFormatVersion = 2; // 1 has a single shader, and is still written for that
 
 std::string utf8(const fs::path& path) {
     auto text = path.generic_u8string();
@@ -63,13 +63,11 @@ void readBool(const Json& json, bool& out) {
     if (json.type == Json::Bool) out = json.number != 0;
 }
 
-} // namespace
-
-std::string writeProject(const Project& project, const fs::path& folder) {
+// The members of one shader's object, without the braces.
+std::string writeShader(const Project& project, const fs::path& folder, const std::string& indent) {
     const ShaderParams& params = project.params;
-    std::string out = "{\n";
-    auto line = [&](const char* key, const std::string& value) { out += "  " + jsonQuote(key) + ": " + value + ",\n"; };
-    out += "  \"shady\": " + std::to_string(kFormatVersion) + ",\n";
+    std::string out;
+    auto line = [&](const char* key, const std::string& value) { out += indent + jsonQuote(key) + ": " + value + ",\n"; };
     line("shader", jsonQuote(relativeTo(project.shader, folder)));
     line("mesh", jsonQuote(kMeshNames[int(project.scene.mesh)]));
     line("meshFile", jsonQuote(relativeTo(project.mesh, folder)));
@@ -85,6 +83,7 @@ std::string writeProject(const Project& project, const fs::path& folder) {
     line("blend", jsonQuote(kBlendNames[int(project.scene.blend)]));
     line("cull", jsonQuote(kCullNames[int(project.scene.cull)]));
     line("instances", std::to_string(params.instanceCount));
+    if (!project.scene.sendInstances) line("sendInstances", "false");
     line("computePass", boolean(project.scene.runCompute));
     line("wireframe", boolean(project.scene.wireframe));
     line("clearColor", numbers(&project.scene.clearColor.r, 3));
@@ -96,26 +95,17 @@ std::string writeProject(const Project& project, const fs::path& folder) {
     line("scale", number(params.scale));
     line("instanceSpread", number(params.instanceSpread));
     line("extrudeAmount", number(params.extrudeAmount));
-    out += "  \"parameters\": {";
+    out += indent + "\"parameters\": {";
     const char* separator = "\n";
     for (const auto& [name, value] : params.custom) {
-        out += separator + ("    " + jsonQuote(name)) + ": " + numbers(value.data(), 4);
+        out += separator + (indent + "  " + jsonQuote(name)) + ": " + numbers(value.data(), 4);
         separator = ",\n";
     }
-    return out + (params.custom.empty() ? "}\n}\n" : "\n  }\n}\n");
+    return out + (params.custom.empty() ? "}\n" : "\n" + indent + "}\n");
 }
 
-bool readProject(const std::string& text, const fs::path& folder, Project& project, std::string& error) {
+bool readShader(const Json& root, const fs::path& folder, Project& project, std::string& error) {
     constexpr float big = 1e9f;
-    Json root;
-    if (!parseJson(text, root) || root["shady"].type != Json::Number) {
-        error = "not a Shady project";
-        return false;
-    }
-    if (root["shady"].number > kFormatVersion) {
-        error = "made by a newer version of Shady";
-        return false;
-    }
     if (root["shader"].text.empty()) {
         error = "it does not name a shader";
         return false;
@@ -140,6 +130,7 @@ bool readProject(const std::string& text, const fs::path& folder, Project& proje
     for (int i = 0; i < int(Cull::Count); ++i)
         if (root["cull"].text == kCullNames[i]) project.scene.cull = Cull(i);
     project.scene.subdivision = int(readNumber(root["subdivision"], 0, 0, float(kMaxSubdivision)));
+    readBool(root["sendInstances"], project.scene.sendInstances);
     readBool(root["computePass"], project.scene.runCompute);
     readBool(root["wireframe"], project.scene.wireframe);
     readNumbers(root["clearColor"], &project.scene.clearColor.r, 3, 0, 1);
@@ -161,6 +152,38 @@ bool readProject(const std::string& text, const fs::path& folder, Project& proje
     const Json& custom = root["parameters"];
     for (size_t i = 0; i < custom.names.size(); ++i)
         readNumbers(custom.items[i], params.custom[custom.names[i]].data(), 4, -3e38f, 3e38f);
+    return true;
+}
+
+} // namespace
+
+std::string writeProject(const std::vector<Project>& shaders, size_t active, const fs::path& folder) {
+    if (shaders.size() == 1) return "{\n  \"shady\": 1,\n" + writeShader(shaders[0], folder, "  ") + "}\n";
+    std::string out = "{\n  \"shady\": " + std::to_string(kFormatVersion) + ",\n  \"active\": " + std::to_string(active) + ",\n  \"shaders\": [";
+    for (size_t i = 0; i < shaders.size(); ++i) out += (i ? ",\n    {\n" : "\n    {\n") + writeShader(shaders[i], folder, "      ") + "    }";
+    return out + "\n  ]\n}\n";
+}
+
+bool readProject(const std::string& text, const fs::path& folder, std::vector<Project>& shaders, size_t& active, std::string& error) {
+    Json root;
+    if (!parseJson(text, root) || root["shady"].type != Json::Number) {
+        error = "not a Shady project";
+        return false;
+    }
+    if (root["shady"].number > kFormatVersion) {
+        error = "made by a newer version of Shady";
+        return false;
+    }
+    shaders.clear();
+    active = 0;
+    if (root["shaders"].type != Json::Array) return readShader(root, folder, shaders.emplace_back(), error);
+    for (const Json& item : root["shaders"].items)
+        if (!readShader(item, folder, shaders.emplace_back(), error)) return false;
+    if (shaders.empty()) {
+        error = "it does not name a shader";
+        return false;
+    }
+    active = size_t(readNumber(root["active"], 0, 0, float(shaders.size() - 1)));
     return true;
 }
 
@@ -192,7 +215,7 @@ fs::path createProject(const fs::path& parent, const std::string& name, const st
     const fs::path file = folder / fromUtf8(name + ".shady");
     std::ofstream shader(project.shader, std::ios::binary), settings(file, std::ios::binary);
     shader << source;
-    settings << writeProject(project, folder);
+    settings << writeProject({project}, 0, folder);
     shader.close();
     settings.close();
     if (!shader || !settings) {

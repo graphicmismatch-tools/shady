@@ -1,10 +1,10 @@
 #include "camera.hpp"
 #include "compiler.hpp"
 #include "editor.hpp"
-#include "exporters.hpp"
 #include "gpu_backend.hpp"
+#include "headless.hpp"
 #include "help.hpp"
-#include "project.hpp"
+#include "mcp.hpp"
 #include "smoke_test.hpp"
 
 #include <SDL3/SDL.h>
@@ -23,7 +23,6 @@
 #include <iterator>
 #include <map>
 #include <memory>
-#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -41,15 +40,6 @@ fs::path fromUtf8(const char* text) {
     return fs::path(reinterpret_cast<const char8_t*>(text));
 }
 
-std::optional<std::string> readFile(const fs::path& path) {
-    std::error_code ec;
-    std::ifstream file(path, std::ios::binary);
-    if (!file || !fs::is_regular_file(path, ec)) return std::nullopt;
-    std::string text(std::istreambuf_iterator<char>(file), {});
-    if (file.bad()) return std::nullopt;
-    return text;
-}
-
 struct App {
     SDL_Window* window = nullptr;
     GpuBackend gpu;
@@ -64,6 +54,10 @@ struct App {
     bool isTemplate = false; // the bundled shader: saving asks for a new place
     fs::path projectFile;    // empty: only a shader is open
     std::string savedProject;
+    std::vector<Document> shaders; // of the open project. The active one is out of date: it lives in the members around here
+    size_t active = 0;
+    int focusTab = 0; // frames for which the tab bar has to follow `active` instead of the other way around
+    fs::file_time_type projectTime{};
     ProjectManager projects;
     fs::path meshFile; // empty: none
     std::map<std::string, fs::path> textures; // by name in the shader
@@ -87,6 +81,17 @@ struct App {
     std::string log;
     std::string notes; // log lines that the next compile must not clear
     bool scrollLog = false;
+
+    std::vector<BridgeProject> bridges; // open engine projects
+    fs::path bridgeTarget;              // mailbox of the project that saving updates; empty: none yet
+    std::string bridgeTargetName;
+    bool sendOnSave = true;
+    bool sendAll = false; // every shader of the project, not only the active one
+    std::future<std::vector<std::pair<std::string, ExportResult>>> sending;
+    BridgeProject sendingTo;
+    bool sendAgain = false;
+    std::vector<std::pair<BridgeProject, std::string>> sent; // waiting for the engine to finish these
+    double nextBridgeCheck = 0;
 
     // Something that would discard unsaved edits, waiting for confirmation.
     enum class Pending { None, Open, Quit } pending = Pending::None;
@@ -120,11 +125,7 @@ struct App {
             print("error: pipeline creation failed: " + error + "\nStill showing the last working shader.");
         } else {
             hasCompute = result.hasCompute;
-            params.fields.clear();
-            for (const ShaderField& field : result.fields)
-                if (!isBuiltinParam(field.name)) params.fields.push_back(field);
-            params.textures = result.textures;
-            params.instanceStride = result.instanceStride;
+            applyInterface(params, result);
             print("Compiled " + utf8(file.filename()) + (hasCompute ? " (compute, vertex, fragment" : " (vertex, fragment") +
                   (result.hasPost ? ", post)" : ")"));
             syncTextures();
@@ -141,9 +142,9 @@ struct App {
     }
 
     bool openShader(const fs::path& path) {
-        auto text = readFile(path);
-        if (!text) {
-            print("error: cannot read " + utf8(path));
+        std::string text;
+        if (!readText(path, text)) {
+            note("error: cannot read " + utf8(path));
             return false;
         }
         std::error_code ec;
@@ -151,38 +152,33 @@ struct App {
         if (absolute != file) params.custom.clear(); // they belong to the other shader
         file = absolute;
         isTemplate = fs::equivalent(file, resourcePath("shaders/default.slang"), ec);
-        source = std::move(*text);
+        source = std::move(text);
         dirty = false;
         fileTime = fs::last_write_time(file, ec);
         compile();
         return true;
     }
 
-    // What the open project looks like on disk once saved. Orbiting the camera or letting time
-    // run is not an edit worth asking about, so `forComparing` leaves those out.
-    std::string projectText(bool forComparing) const {
-        Project project{file, meshFile, textures, params, scene, camera, animate, fitMesh};
-        if (forComparing) {
-            project.camera = {};
-            project.params.time = 0;
-        }
-        return writeProject(project, projectFile.parent_path());
+    Project settings() const { return {file, meshFile, textures, params, scene, camera, animate, fitMesh}; }
+
+    // Everything that is open, edits included.
+    std::vector<Document> documents() const {
+        std::vector<Document> all = shaders;
+        if (all.empty()) all.resize(1);
+        all[active] = {settings(), source, dirty, fileTime};
+        return all;
     }
 
-    bool unsaved() const { return dirty || (!projectFile.empty() && projectText(true) != savedProject); }
-
-    bool openProject(const fs::path& path) {
+    // Makes this the active shader.
+    void show(Document document) {
+        Project& project = document.settings;
+        file = project.shader;
         std::error_code ec;
-        const fs::path absolute = fs::absolute(path, ec).lexically_normal();
-        const auto text = readFile(absolute);
-        Project project;
-        std::string error = "cannot read the file";
-        if (!text || !readProject(*text, absolute.parent_path(), project, error)) {
-            print("error: cannot open " + utf8(path) + ": " + error);
-            return false;
-        }
-        if (!openShader(project.shader)) return false;
-        projectFile = absolute;
+        isTemplate = fs::equivalent(file, resourcePath("shaders/default.slang"), ec);
+        source = std::move(document.source);
+        dirty = document.dirty;
+        fileTime = document.fileTime;
+        nextFileCheck = 0;
         project.params.fields = std::move(params.fields); // until the compile finishes
         project.params.textures = std::move(params.textures);
         project.params.instanceStride = params.instanceStride;
@@ -191,21 +187,105 @@ struct App {
         camera = project.camera;
         animate = project.animate;
         fitMesh = project.fitMesh;
+        compile(); // first, so that notes about the mesh outlive it
         // The paths stay even if loading fails, so that saving does not drop them.
         gpu.setMesh({});
+        gpu.restart();
         meshFile = project.mesh;
         if (!meshFile.empty()) loadMesh(meshFile);
         textures = std::move(project.textures); // loaded once the compile tells their slots
+    }
+
+    void activate(size_t index) {
+        focusTab = 2;
+        if (index == active) return;
+        shaders = documents();
+        active = index;
+        show(shaders[active]);
+    }
+
+    // What the open project looks like on disk once saved. Orbiting the camera, letting time run and
+    // looking at another shader are not edits worth asking about, so `forComparing` leaves those out.
+    std::string projectText(bool forComparing) const {
+        std::vector<Project> all;
+        for (size_t i = 0; i < std::max<size_t>(shaders.size(), 1); ++i) {
+            Project& project = all.emplace_back(i == active ? settings() : shaders[i].settings);
+            if (!forComparing) continue;
+            project.camera = {};
+            project.params.time = 0;
+        }
+        return writeProject(all, forComparing ? 0 : active, projectFile.parent_path());
+    }
+
+    bool unsaved() const {
+        for (size_t i = 0; i < shaders.size(); ++i)
+            if (i != active && shaders[i].dirty) return true;
+        return dirty || (!projectFile.empty() && projectText(true) != savedProject);
+    }
+
+    bool openProject(const fs::path& path) {
+        std::vector<Document> loaded;
+        size_t index = 0;
+        std::string error;
+        if (!loadDocuments(path, loaded, index, error)) {
+            print("error: " + error);
+            return false;
+        }
+        std::error_code ec;
+        const fs::path absolute = fs::absolute(path, ec).lexically_normal();
+        if (absolute == projectFile) // a reload
+            for (size_t i = 0; i < loaded.size(); ++i)
+                if (loaded[i].settings.shader == file) index = i;
+        projectFile = absolute;
+        projectTime = fs::last_write_time(projectFile, ec);
+        shaders = std::move(loaded);
+        active = index;
+        focusTab = 2;
+        show(shaders[active]);
         savedProject = projectText(true);
         projects.remember(projectFile);
         return true;
+    }
+
+    // Creates the file if there is none.
+    void addShader(fs::path path) {
+        if (projectFile.empty()) return;
+        std::error_code ec;
+        path = fs::absolute(path, ec).lexically_normal();
+        if (path.extension().empty()) path += ".slang";
+        shaders = documents();
+        for (size_t i = 0; i < shaders.size(); ++i)
+            if (shaders[i].settings.shader == path) return activate(i);
+        Document added;
+        added.settings.shader = path;
+        if (!fs::exists(path, ec)) {
+            readText(resourcePath("shaders/default.slang"), added.source);
+            if (!write(path, added.source)) return;
+        } else if (!readText(path, added.source)) {
+            return note("error: cannot read " + utf8(path));
+        }
+        added.fileTime = fs::last_write_time(path, ec);
+        shaders.push_back(std::move(added));
+        activate(shaders.size() - 1);
+    }
+
+    // Only from the project; the file stays.
+    void removeShader(size_t index) {
+        if (index == active) activate(index ? index - 1 : 1);
+        shaders.erase(shaders.begin() + std::ptrdiff_t(index));
+        if (index < active) --active;
+        focusTab = 2;
     }
 
     bool open(const fs::path& path) {
         std::string extension = utf8(path.extension());
         for (char& c : extension) c = char(SDL_tolower(c));
         const bool ok = extension == ".shady" ? openProject(path) : openShader(path);
-        if (ok && extension != ".shady") projectFile.clear();
+        if (ok && extension != ".shady") {
+            projectFile.clear();
+            shaders.clear();
+            active = 0;
+        }
         if (ok) projects.visible = false;
         else projects.error = "Could not open " + utf8(path) + ". See the log.";
         return ok;
@@ -235,7 +315,24 @@ struct App {
             return;
         }
         if (dirty || projectFile.empty()) saveShader(file);
-        if (!projectFile.empty() && !dirty && write(projectFile, projectText(false))) savedProject = projectText(true);
+        std::error_code ec;
+        bool written = !dirty;
+        for (size_t i = 0; i < shaders.size(); ++i) {
+            Document& other = shaders[i];
+            if (i == active || !other.dirty) continue;
+            other.dirty = !write(other.settings.shader, other.source);
+            other.fileTime = fs::last_write_time(other.settings.shader, ec);
+            written = written && !other.dirty;
+        }
+        if (!projectFile.empty() && written && write(projectFile, projectText(false))) {
+            savedProject = projectText(true);
+            projectTime = fs::last_write_time(projectFile, ec);
+        }
+        if (!unsaved()) updateEngine();
+    }
+
+    void updateEngine() {
+        if (sendOnSave && !bridgeTarget.empty()) send();
     }
 
     void saveProjectAs(fs::path path) {
@@ -273,17 +370,23 @@ struct App {
         if (now < nextFileCheck) return;
         nextFileCheck = now + 0.5;
         std::error_code ec;
+        // Another program, such as the MCP server, may have changed the settings.
+        if (const auto time = fs::last_write_time(projectFile, ec); !projectFile.empty() && !ec && time != projectTime) {
+            projectTime = time;
+            if (unsaved()) print("warning: " + utf8(projectFile.filename()) + " changed on disk. Your unsaved edits were kept; use File > Reload to discard them.");
+            else if (openProject(projectFile)) return updateEngine();
+        }
         const auto time = fs::last_write_time(file, ec);
         if (ec || time == fileTime) return;
         fileTime = time;
         if (dirty)
             print("warning: " + utf8(file.filename()) +
                   " changed on disk. Your unsaved edits were kept; use File > Reload to discard them.");
-        else
-            openShader(file);
+        else if (openShader(file))
+            updateEngine();
     }
 
-    enum DialogKind { OpenDialog, SaveShaderDialog, SaveProjectDialog, TextureDialog, MeshDialog, FolderDialog };
+    enum DialogKind { OpenDialog, SaveShaderDialog, SaveProjectDialog, TextureDialog, MeshDialog, FolderDialog, BridgeDialog, NewShaderDialog, AddShaderDialog };
 
     void showDialog(DialogKind kind) {
         static const SDL_DialogFileFilter all[] = {{"Shady projects and Slang shaders", "shady;slang"}, {"All files", "*"}};
@@ -309,6 +412,8 @@ struct App {
         const fs::path& current = projectFile.empty() ? file : projectFile;
         const std::string folder = utf8(current.parent_path());
         if (kind == OpenDialog) SDL_ShowOpenFileDialog(finish, request, window, all, 2, folder.c_str(), false);
+        if (kind == AddShaderDialog) SDL_ShowOpenFileDialog(finish, request, window, shaders, 2, folder.c_str(), false);
+        if (kind == NewShaderDialog) SDL_ShowSaveFileDialog(finish, request, window, shaders, 2, utf8(current.parent_path() / "new_shader.slang").c_str());
         if (kind == SaveShaderDialog) SDL_ShowSaveFileDialog(finish, request, window, shaders, 2, utf8(file).c_str());
         if (kind == SaveProjectDialog) {
             // Suggest the user's own folder rather than the one Shady is installed in.
@@ -320,7 +425,7 @@ struct App {
         }
         if (kind == TextureDialog) SDL_ShowOpenFileDialog(finish, request, window, images, 1, folder.c_str(), false);
         if (kind == MeshDialog) SDL_ShowOpenFileDialog(finish, request, window, meshes, 1, folder.c_str(), false);
-        if (kind == FolderDialog) SDL_ShowOpenFolderDialog(finish, request, window, projects.parent.c_str(), false);
+        if (kind == FolderDialog || kind == BridgeDialog) SDL_ShowOpenFolderDialog(finish, request, window, projects.parent.c_str(), false);
     }
 
     const ShaderTexture* findTexture(const std::string& name) const {
@@ -418,6 +523,11 @@ struct App {
             if (event.user.code == TextureDialog) pickTexture(textureTarget, fromUtf8(text));
             if (event.user.code == MeshDialog) pickMesh(fromUtf8(text));
             if (event.user.code == FolderDialog) projects.parent = text;
+            if (event.user.code == NewShaderDialog || event.user.code == AddShaderDialog) addShader(fromUtf8(text));
+            if (event.user.code == BridgeDialog) {
+                const ExportResult result = installBridge(fromUtf8(text));
+                print((result.ok ? "" : "error: ") + result.message);
+            }
             if (event.user.code < 0) print(std::string("error: file dialog failed: ") + text +
                                            "\nDrop a file on the window or pass a path on the command line.");
             SDL_free(text);
@@ -426,6 +536,65 @@ struct App {
 
     void exportTo(ExportTarget target) {
         print(exportShader(target, source, file, params, scene, projectFile.empty() ? fs::path("out") : projectFile.parent_path() / "out").message);
+    }
+
+    // In the background: this compiles again, to be sure that what is sent is what was saved.
+    void send() {
+        if (sending.valid()) {
+            sendAgain = true;
+            return;
+        }
+        const auto target = std::find_if(bridges.begin(), bridges.end(), [&](const auto& bridge) { return bridge.box == bridgeTarget; });
+        if (target == bridges.end()) return note("warning: " + bridgeTargetName + " is not open in its editor any more, so it was not updated.");
+        sendingTo = *target;
+        std::vector<Document> all = documents();
+        if (!sendAll) all = {all[active]};
+        sending = std::async(std::launch::async, sendDocuments, sendingTo, std::move(all));
+    }
+
+    void sendTo(const BridgeProject& project) {
+        bridgeTarget = project.box;
+        bridgeTargetName = describe(project);
+        send();
+    }
+
+    void checkBridges(double now) {
+        if (sending.valid() && sending.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            for (const auto& [name, result] : sending.get()) {
+                note((result.ok ? "" : "error: ") + result.message);
+                std::erase_if(sent, [&](const auto& old) { return old.first.box == sendingTo.box && old.second == name; });
+                if (result.ok) sent.emplace_back(sendingTo, name);
+            }
+            if (std::exchange(sendAgain, false)) send();
+        }
+        if (now < nextBridgeCheck) return;
+        nextBridgeCheck = now + 0.5;
+        bridges = connectedProjects();
+        std::erase_if(sent, [&](const auto& waiting) {
+            const auto reply = bridgeReply(waiting.first, waiting.second);
+            if (reply) note(reply->message);
+            return bool(reply);
+        });
+    }
+
+    void drawBridgeMenu() {
+        const auto target = std::find_if(bridges.begin(), bridges.end(), [&](const auto& bridge) { return bridge.box == bridgeTarget; });
+        const BridgeProject* again = target != bridges.end() ? &*target : bridges.size() == 1 ? &bridges[0] : nullptr;
+        if (again && ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_E, ImGuiInputFlags_RouteGlobal)) sendTo(*again);
+        if (!ImGui::BeginMenu("Send")) return;
+        if (bridges.empty()) ImGui::TextDisabled("No engine is connected");
+        for (const BridgeProject& bridge : bridges) {
+            ImGui::PushID(utf8(bridge.box).c_str());
+            if (ImGui::MenuItem(describe(bridge).c_str(), &bridge == again ? "Ctrl+E" : nullptr, bridge.box == bridgeTarget)) sendTo(bridge);
+            ImGui::PopID();
+        }
+        ImGui::Separator();
+        ImGui::MenuItem("Update on save", nullptr, &sendOnSave);
+        if (shaders.size() > 1) ImGui::MenuItem("Send all shaders", nullptr, &sendAll);
+        ImGui::MenuItem("Send instances", nullptr, &scene.sendInstances);
+        ImGui::SetItemTooltip("Off: one ordinary object, with a material that works on any mesh.\nComputeInstance is not used.");
+        if (ImGui::MenuItem("Install bridge plugin...")) showDialog(BridgeDialog);
+        ImGui::EndMenu();
     }
 
     void drawMenu() {
@@ -444,6 +613,10 @@ struct App {
             if (ImGui::MenuItem("Save", "Ctrl+S")) save();
             if (ImGui::MenuItem("Save Project As...")) showDialog(SaveProjectDialog);
             if (ImGui::MenuItem("Save Shader As...")) showDialog(SaveShaderDialog);
+            ImGui::Separator();
+            if (ImGui::MenuItem("New Shader in Project...", nullptr, false, !projectFile.empty())) showDialog(NewShaderDialog);
+            if (ImGui::MenuItem("Add Shader to Project...", nullptr, false, !projectFile.empty())) showDialog(AddShaderDialog);
+            ImGui::Separator();
             if (ImGui::MenuItem("Reload")) request(Pending::Open, projectFile.empty() ? file : projectFile);
             ImGui::Separator();
             if (ImGui::MenuItem("Quit")) request(Pending::Quit);
@@ -459,6 +632,7 @@ struct App {
                     exportTo(target);
             ImGui::EndMenu();
         }
+        drawBridgeMenu();
         if (ImGui::BeginMenu("Help")) {
             if (ImGui::MenuItem("Documentation", "F1")) help.toggle();
             const std::string cursorWord = editor.wordAtCursor();
@@ -496,6 +670,35 @@ struct App {
             runPending();
         if (saveFirst || discard || cancel) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
+    }
+
+    void drawTabs() {
+        if (projectFile.empty() || !ImGui::BeginTabBar("shaders", ImGuiTabBarFlags_FittingPolicyScroll)) return;
+        size_t selected = active, removed = shaders.size();
+        for (size_t i = 0; i < shaders.size(); ++i) {
+            const fs::path& path = i == active ? file : shaders[i].settings.shader;
+            const bool edited = i == active ? dirty : shaders[i].dirty;
+            const std::string label = utf8(path.stem()) + (edited ? " *" : "") + "###" + utf8(path);
+            if (ImGui::BeginTabItem(label.c_str(), nullptr, focusTab > 0 && i == active ? ImGuiTabItemFlags_SetSelected : 0)) {
+                selected = i;
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginPopupContextItem()) {
+                if (ImGui::MenuItem("Remove from project", nullptr, false, shaders.size() > 1 && !edited)) removed = i;
+                ImGui::SetItemTooltip("The file stays.");
+                ImGui::EndPopup();
+            }
+        }
+        if (ImGui::TabItemButton("+", ImGuiTabItemFlags_Trailing)) ImGui::OpenPopup("add");
+        if (ImGui::BeginPopup("add")) {
+            if (ImGui::MenuItem("New shader...")) showDialog(NewShaderDialog);
+            if (ImGui::MenuItem("Add existing...")) showDialog(AddShaderDialog);
+            ImGui::EndPopup();
+        }
+        ImGui::EndTabBar();
+        if (focusTab > 0) --focusTab;
+        else if (selected != active) activate(selected);
+        if (removed < shaders.size()) removeShader(removed);
     }
 
     void drawViewport() {
@@ -627,7 +830,8 @@ struct App {
         case ProjectManager::Action::Browse: showDialog(OpenDialog); break;
         case ProjectManager::Action::PickFolder: showDialog(FolderDialog); break;
         case ProjectManager::Action::Create: {
-            const auto text = projects.copyCurrent ? source : readFile(resourcePath("shaders/default.slang")).value_or(source);
+            std::string text = source;
+            if (!projects.copyCurrent) readText(resourcePath("shaders/default.slang"), text);
             const fs::path created = createProject(fromUtf8(projects.parent.c_str()), projects.name, text, projects.error);
             if (created.empty()) break;
             projects.remember(created); // stays reachable if the user cancels to keep unsaved edits
@@ -668,6 +872,7 @@ struct App {
         const float controlsWidth = ImGui::GetFontSize() * 23;
         ImGui::BeginChild("top", ImVec2(0, area.y * 0.75f), ImGuiChildFlags_ResizeY);
         ImGui::BeginChild("editor", ImVec2(area.x * 0.4f, 0), ImGuiChildFlags_ResizeX);
+        drawTabs();
         if (editor.draw(source, file)) dirty = true;
         ImGui::EndChild();
         ImGui::SameLine();
@@ -689,6 +894,7 @@ struct App {
     void frame() {
         pollCompile();
         checkFileOnDisk(double(SDL_GetTicks()) / 1000.0);
+        checkBridges(double(SDL_GetTicks()) / 1000.0);
 
         ImGui_ImplSDLGPU3_NewFrame();
         ImGui_ImplSDL3_NewFrame();
@@ -731,6 +937,10 @@ constexpr const char* kUsage = R"(Usage:
   shady --render <input> <output.png>    draw a project or shader without a window
         --size <width>x<height>          default 1280x720
         --frames <count>                 1/60 second each, for simulations; default 1
+        --shader <name>                  which one of the project; default: the one shown last
+  shady --install-bridge <folder>        add the bridge plugin to a Unity, Unreal or Godot project
+  shady --send <input> [project name]    set up all shaders of a project in the open engine projects
+  shady --mcp                            let an AI tool use Shady, over stdin and stdout
   shady --smoke <folder>                 run the self test, writing its images there
   shady --help
 )";
@@ -740,8 +950,20 @@ int usageError(const std::string& problem) {
     return 2;
 }
 
+int sendToEngines(const char* path, const std::string& only) {
+    std::vector<Document> documents;
+    size_t active = 0;
+    std::string log;
+    const bool loaded = loadDocuments(fromUtf8(path), documents, active, log);
+    if (!loaded) log = "error: " + log + "\n";
+    const bool ok = loaded && sendAndWait(documents, only, 300, log);
+    std::fputs(log.c_str(), stderr);
+    return ok ? 0 : 1;
+}
+
 int renderToFile(int argc, char** argv) {
     int width = 1280, height = 720, frames = 1;
+    std::string shader;
     std::vector<const char*> paths;
     for (int i = 2; i < argc; ++i) {
         const std::string option = argv[i];
@@ -754,6 +976,9 @@ int renderToFile(int argc, char** argv) {
         } else if (option == "--frames") {
             if (std::sscanf(value, "%6d%c", &frames, &rest) != 1 || frames < 1) return usageError("--frames needs a number from 1 to 999999");
             ++i;
+        } else if (option == "--shader") {
+            shader = value;
+            ++i;
         } else if (option.starts_with("--")) {
             return usageError("unknown option " + option);
         } else {
@@ -762,42 +987,23 @@ int renderToFile(int argc, char** argv) {
     }
     if (paths.size() != 2) return usageError("--render needs an input and an output file");
 
-    // Nothing is shown, so a machine without a display will do.
-    if (!SDL_Init(SDL_INIT_VIDEO)) {
-        SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen");
-        if (!SDL_Init(SDL_INIT_VIDEO)) {
-            std::fprintf(stderr, "Could not start SDL: %s\n", SDL_GetError());
-            return 1;
-        }
+    std::vector<Document> documents;
+    size_t active = 0;
+    std::string log;
+    GpuBackend gpu;
+    SDL_Surface* image = nullptr;
+    if (!loadDocuments(fromUtf8(paths[0]), documents, active, log)) {
+        log = "error: " + log + "\n";
+    } else if (const int index = shader.empty() ? int(active) : findDocument(documents, shader); index < 0) {
+        log = "error: the project has no shader called " + shader + "\n";
+    } else if (startHidden(gpu, log)) {
+        image = renderDocument(gpu, documents[size_t(index)], width, height, frames, log);
     }
-    App app;
-    const bool ready = app.gpu.init(nullptr) && app.gpu.resizeViewport(uint32_t(width), uint32_t(height));
-    if (!ready) std::fprintf(stderr, "Could not create a GPU device: %s\n", SDL_GetError());
-    bool ok = ready && app.open(fromUtf8(paths[0]));
-    if (app.compiling.valid()) {
-        app.compiling.wait();
-        app.pollCompile();
-    }
-    // A missing mesh or texture counts too: the image would be wrong.
-    ok = ok && app.log.find("error: ") == std::string::npos && app.log.find("Compile failed") == std::string::npos;
-    std::fputs(app.log.c_str(), stderr);
-    if (ok) {
-        app.camera.viewProjection(float(width) / float(height), app.params.viewProjection);
-        app.params.deltaTime = 1.0f / 60;
-        for (int i = 0; i < frames; ++i) {
-            if (i > 0) app.params.time += app.params.deltaTime;
-            SDL_GPUCommandBuffer* commands = SDL_AcquireGPUCommandBuffer(app.gpu.device);
-            if (!commands) break;
-            app.gpu.renderScene(commands, app.params, app.scene);
-            SDL_SubmitGPUCommandBuffer(commands);
-            if (i % 8 == 7) SDL_WaitForGPUIdle(app.gpu.device); // do not queue thousands of frames
-        }
-        SDL_Surface* image = app.gpu.readViewport();
-        ok = image && SDL_SavePNG(image, paths[1]);
-        if (!ok) std::fprintf(stderr, "Could not write %s: %s\n", paths[1], SDL_GetError());
-        SDL_DestroySurface(image);
-    }
-    app.gpu.shutdown();
+    std::fputs(log.c_str(), stderr);
+    const bool ok = image && SDL_SavePNG(image, paths[1]);
+    if (image && !ok) std::fprintf(stderr, "Could not write %s: %s\n", paths[1], SDL_GetError());
+    SDL_DestroySurface(image);
+    if (gpu.device) gpu.shutdown();
     SDL_Quit();
     return ok ? 0 : 1;
 }
@@ -811,6 +1017,18 @@ int main(int argc, char** argv) {
         return 0;
     }
     if (option == "--render") return renderToFile(argc, argv);
+    if (option == "--mcp") return runMcpServer();
+    if (option == "--send") {
+        if (argc != 3 && argc != 4) return usageError("--send needs a project or shader");
+        return sendToEngines(argv[2], argc == 4 ? argv[3] : "");
+    }
+    if (option == "--install-bridge") {
+        if (argc != 3) return usageError("--install-bridge needs a folder");
+        std::error_code ec;
+        const ExportResult result = installBridge(fs::absolute(fromUtf8(argv[2]), ec));
+        std::fprintf(stderr, "%s\n", result.message.c_str());
+        return result.ok ? 0 : 1;
+    }
     const bool smoke = option == "--smoke";
     if (smoke && argc != 3) return usageError("--smoke needs a folder");
     if (!smoke && option.starts_with("-")) return usageError("unknown option " + option);
