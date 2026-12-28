@@ -38,8 +38,8 @@ int runSmokeTest(GpuBackend& gpu, const fs::path& outDir) {
     std::string error;
 
     // Renders one frame, saves it, and returns how many pixels differ from the clear color.
+    OrbitCamera camera;
     auto draw = [&](const char* name) {
-        OrbitCamera camera;
         camera.viewProjection(float(gpu.width) / float(gpu.height), params.viewProjection);
         SDL_GPUCommandBuffer* commands = SDL_AcquireGPUCommandBuffer(gpu.device);
         gpu.renderScene(commands, params, options);
@@ -431,6 +431,27 @@ Connections: {
     std::error_code ec;
     const fs::path home = fs::absolute(outDir) / "projects";
     fs::remove_all(home, ec);
+    // Every template compiles without warnings, draws, and exports.
+    for (const Template& item : templates()) {
+        std::string text, problem;
+        Project start;
+        bool works = readTemplate(item.name, text, start, problem) && !item.about.empty();
+        const fs::path path = outDir / (exportName(item.name) + ".slang");
+        const CompileResult result = compileShader(text, path, gpu.shaderFormat);
+        works = works && result.ok && result.log.empty() && gpu.setShader(result, problem);
+        for (const ShaderField& field : result.fields)
+            if (!isBuiltinParam(field.name)) start.params.fields.push_back(field);
+        std::swap(params, start.params);
+        std::swap(options, start.scene);
+        const OrbitCamera view = std::exchange(camera, start.camera);
+        works = works && draw((path.stem().string() + ".bmp").c_str()) > 2000;
+        for (auto target : {ExportTarget::Unity, ExportTarget::Unreal, ExportTarget::Godot}) works = works && exportShader(target, text, path, params, options, outDir / "out").ok;
+        camera = view;
+        std::swap(params, start.params);
+        std::swap(options, start.scene);
+        if (!works) std::printf("%s%s\n", result.log.c_str(), problem.c_str());
+        check(works, ("template: " + item.name).c_str());
+    }
     const fs::path created = createProject(home, "My project", source, error);
     check(fs::exists(created) && fs::exists(home / "My project" / "My project.slang"), "project is created");
     check(createProject(home, "My project", source, error).empty() && createProject(home, "../x", source, error).empty() &&
@@ -540,7 +561,7 @@ Connections: {
     check(ask("server/discover", modern) && answer["result"]["supportedVersions"].items.size() == 1 && ask("tools/list", modern) && answer["result"]["resultType"].text == "complete" &&
               !ask("tools/list", R"("_meta": {"io.modelcontextprotocol/protocolVersion": "1900-01-01", "io.modelcontextprotocol/clientCapabilities": {}})") && answer["error"]["code"].number == -32022, "MCP without a handshake");
     createProject(mcpHome, "a", source, error);
-    check(tool("add_shader", "\"project\": " + mcpProject + ", \"name\": \"b\"") && !tool("add_shader", "\"project\": " + mcpProject + ", \"name\": \"../b\"") &&
+    check(tool("add_shader", "\"project\": " + mcpProject + ", \"name\": \"b\"") && !tool("add_shader", "\"project\": " + mcpProject + ", \"name\": \"../b\"") && !tool("add_shader", "\"project\": " + mcpProject + ", \"name\": \"c\", \"template\": \"none\"") &&
               tool("update_project", "\"project\": " + mcpProject + R"(, "shader": "b", "settings": {"mesh": "Sphere", "instances": 7, "parameters": {"_Ambient": 1}})") &&
               !tool("update_project", "\"project\": " + mcpProject + R"(, "settings": {"mush": 1})") && readProject(get(mcpHome / "a" / "a.shady"), mcpHome / "a", several, shown, error) &&
               several.size() == 2 && several[1].scene.mesh == MeshKind::Sphere && several[1].params.instanceCount == 7 && several[1].params.custom["_Ambient"][0] == 1 &&

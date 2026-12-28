@@ -63,8 +63,8 @@ struct ShadyMaterial // what LitSurface returns
 // previous is what this returned for the same instance on the last frame.
 ShadyInstance ComputeInstance(ShadyCompute c, ShadyInstance previous)
 {
-    float side = ceil(sqrt(float(c.count)));
-    float row = floor(float(c.id) / side);
+    float side = ceil(sqrt(float(c.count)) - 0.001); // GPUs round a little: sqrt(9.0) can be over 3
+    float row = floor((float(c.id) + 0.5) / side);
     float column = float(c.id) - row * side;
     float2 cell = float2(column, row) - 0.5 * (side - 1.0);
     float2 ground = cell * c.spread;

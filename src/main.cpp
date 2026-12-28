@@ -259,7 +259,9 @@ struct App {
         Document added;
         added.settings.shader = path;
         if (!fs::exists(path, ec)) {
-            readText(resourcePath("shaders/default.slang"), added.source);
+            std::string error;
+            if (!readTemplate(newShader, added.source, added.settings, error)) return note("error: " + error);
+            added.settings.shader = path;
             if (!write(path, added.source)) return;
         } else if (!readText(path, added.source)) {
             return note("error: cannot read " + utf8(path));
@@ -386,6 +388,7 @@ struct App {
             updateEngine();
     }
 
+    std::string newShader = "Example"; // the template for NewShaderDialog
     enum DialogKind { OpenDialog, SaveShaderDialog, SaveProjectDialog, TextureDialog, MeshDialog, FolderDialog, BridgeDialog, NewShaderDialog, AddShaderDialog };
 
     void showDialog(DialogKind kind) {
@@ -413,7 +416,7 @@ struct App {
         const std::string folder = utf8(current.parent_path());
         if (kind == OpenDialog) SDL_ShowOpenFileDialog(finish, request, window, all, 2, folder.c_str(), false);
         if (kind == AddShaderDialog) SDL_ShowOpenFileDialog(finish, request, window, shaders, 2, folder.c_str(), false);
-        if (kind == NewShaderDialog) SDL_ShowSaveFileDialog(finish, request, window, shaders, 2, utf8(current.parent_path() / "new_shader.slang").c_str());
+        if (kind == NewShaderDialog) SDL_ShowSaveFileDialog(finish, request, window, shaders, 2, utf8(current.parent_path() / (exportName(newShader) + ".slang")).c_str());
         if (kind == SaveShaderDialog) SDL_ShowSaveFileDialog(finish, request, window, shaders, 2, utf8(file).c_str());
         if (kind == SaveProjectDialog) {
             // Suggest the user's own folder rather than the one Shady is installed in.
@@ -597,6 +600,19 @@ struct App {
         ImGui::EndMenu();
     }
 
+    void drawNewShader(const char* label) {
+        if (!ImGui::BeginMenu(label, !projectFile.empty())) return;
+        static const std::vector<Template> all = templates();
+        for (const Template& item : all) {
+            if (ImGui::MenuItem((item.name + "...").c_str())) {
+                newShader = item.name;
+                showDialog(NewShaderDialog);
+            }
+            ImGui::SetItemTooltip("%s", item.about.c_str());
+        }
+        ImGui::EndMenu();
+    }
+
     void drawMenu() {
         const auto global = ImGuiInputFlags_RouteGlobal;
         if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_R, global)) compile();
@@ -614,7 +630,7 @@ struct App {
             if (ImGui::MenuItem("Save Project As...")) showDialog(SaveProjectDialog);
             if (ImGui::MenuItem("Save Shader As...")) showDialog(SaveShaderDialog);
             ImGui::Separator();
-            if (ImGui::MenuItem("New Shader in Project...", nullptr, false, !projectFile.empty())) showDialog(NewShaderDialog);
+            drawNewShader("New Shader in Project");
             if (ImGui::MenuItem("Add Shader to Project...", nullptr, false, !projectFile.empty())) showDialog(AddShaderDialog);
             ImGui::Separator();
             if (ImGui::MenuItem("Reload")) request(Pending::Open, projectFile.empty() ? file : projectFile);
@@ -691,7 +707,7 @@ struct App {
         }
         if (ImGui::TabItemButton("+", ImGuiTabItemFlags_Trailing)) ImGui::OpenPopup("add");
         if (ImGui::BeginPopup("add")) {
-            if (ImGui::MenuItem("New shader...")) showDialog(NewShaderDialog);
+            drawNewShader("New shader");
             if (ImGui::MenuItem("Add existing...")) showDialog(AddShaderDialog);
             ImGui::EndPopup();
         }
@@ -831,8 +847,9 @@ struct App {
         case ProjectManager::Action::PickFolder: showDialog(FolderDialog); break;
         case ProjectManager::Action::Create: {
             std::string text = source;
-            if (!projects.copyCurrent) readText(resourcePath("shaders/default.slang"), text);
-            const fs::path created = createProject(fromUtf8(projects.parent.c_str()), projects.name, text, projects.error);
+            Project start;
+            if (!projects.start.empty() && !readTemplate(projects.start, text, start, projects.error)) break;
+            const fs::path created = createProject(fromUtf8(projects.parent.c_str()), projects.name, text, projects.error, start);
             if (created.empty()) break;
             projects.remember(created); // stays reachable if the user cancels to keep unsaved edits
             request(Pending::Open, created);

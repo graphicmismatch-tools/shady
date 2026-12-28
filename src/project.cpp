@@ -1,5 +1,6 @@
 #include "project.hpp"
 
+#include "compiler.hpp"
 #include "json.hpp"
 #include "language_server.hpp"
 
@@ -187,7 +188,80 @@ bool readProject(const std::string& text, const fs::path& folder, std::vector<Pr
     return true;
 }
 
-fs::path createProject(const fs::path& parent, const std::string& name, const std::string& source, std::string& error) {
+std::vector<Template> templates() {
+    std::vector<Template> all;
+    std::error_code ec;
+    for (const auto& entry : fs::directory_iterator(resourcePath("shaders/templates"), ec)) {
+        if (entry.path().extension() != ".slang") continue;
+        std::ifstream stream(entry.path(), std::ios::binary);
+        std::string about;
+        std::getline(stream, about);
+        while (!about.empty() && (about.front() == '/' || about.front() == ' ')) about.erase(0, 1);
+        if (about.ends_with('\r')) about.pop_back();
+        all.push_back({utf8(entry.path().stem()), about, entry.path()});
+    }
+    std::sort(all.begin(), all.end(), [](const auto& a, const auto& b) { return a.name < b.name; });
+    for (Template& item : all) item.name.erase(0, item.name.find('-') + 1); // the number is only for the order
+    all.insert(all.begin(), {"Example", "A wave of 1000 cubes that shows every stage.", resourcePath("shaders/default.slang")});
+    return all;
+}
+
+// Templates hold only what differs from default.slang, in sections that start with "// @name".
+bool readTemplate(const std::string& name, std::string& source, Project& settings, std::string& error) {
+    auto read = [](const fs::path& path) {
+        std::ifstream stream(path, std::ios::binary);
+        std::string text(std::istreambuf_iterator<char>(stream), {});
+        std::erase(text, '\r');
+        return text;
+    };
+    const std::vector<Template> all = templates();
+    const auto found = std::find_if(all.begin(), all.end(), [&](const auto& item) { return SDL_strcasecmp(item.name.c_str(), name.c_str()) == 0; });
+    if (found == all.end()) {
+        error = "There is no template called " + name + ". There are:";
+        for (const Template& item : all) error += "\n" + item.name + ": " + item.about;
+        return false;
+    }
+    settings = {};
+    source = read(all[0].file);
+    if (found == all.begin()) return !source.empty();
+
+    const std::string text = read(found->file);
+    auto section = [&](const std::string& key) {
+        const std::string start = "\n// @" + key + "\n";
+        size_t from = text.find(start);
+        if (from == std::string::npos) return std::string();
+        from += start.size();
+        // The code goes to the end, whatever it contains.
+        const size_t to = key == "code" ? std::string::npos : text.find("\n// @", from - 1);
+        return text.substr(from, to == std::string::npos ? to : to + 1 - from);
+    };
+    // Replaces everything from the start of the line with `first` up to the start of the one with `last`.
+    bool fits = true;
+    auto replace = [&](const char* first, const char* last, const std::string& with) {
+        const size_t from = source.find(first), to = from == std::string::npos ? from : source.find(last, from);
+        if (to == std::string::npos) fits = false;
+        else source.replace(from, to - from, with);
+    };
+    replace("// Shady default shader", "//\n", "// " + found->name + ": " + found->about + "\n");
+    replace("    // Add float4 members here", "};", section("instance"));
+    replace("// Compute stage", "// @portable-end", section("code"));
+    replace("    float _Ambient;", "};", section("params"));
+    replace("\n// The finished scene, for PostProcess", "// The finished scene, for PostProcess", section("textures") + "\n");
+
+    const std::string key = "\n// @settings ";
+    const size_t line = text.find(key);
+    std::vector<Project> opened;
+    size_t active = 0;
+    if (!fits || line == std::string::npos ||
+        !readProject("{\"shady\": 1, \"shader\": \"x\", " + text.substr(line + key.size(), text.find('\n', line + 1) - line - key.size()) + "}", {}, opened, active, error)) {
+        error = "The template " + found->name + " does not fit shaders/default.slang";
+        return false;
+    }
+    settings = opened[0];
+    return true;
+}
+
+fs::path createProject(const fs::path& parent, const std::string& name, const std::string& source, std::string& error, Project project) {
     const bool usable = !name.empty() && name.front() != '.' && name.front() != ' ' && name.back() != '.' && name.back() != ' ' &&
                         std::none_of(name.begin(), name.end(), [](char c) {
                             return static_cast<unsigned char>(c) < 0x20 || SDL_strchr("/\\:*?\"<>|", c);
@@ -210,7 +284,6 @@ fs::path createProject(const fs::path& parent, const std::string& name, const st
         error = "Cannot create " + utf8(folder) + ": " + ec.message();
         return {};
     }
-    Project project;
     project.shader = folder / fromUtf8(name + ".slang");
     const fs::path file = folder / fromUtf8(name + ".shady");
     std::ofstream shader(project.shader, std::ios::binary), settings(file, std::ios::binary);
@@ -272,7 +345,23 @@ ProjectManager::Action ProjectManager::draw() {
         ImGui::PopItemWidth();
         ImGui::SameLine();
         if (ImGui::Button("Folder...")) action = Action::PickFolder;
-        ImGui::Checkbox("Start from the shader that is open now", &copyCurrent);
+        if (choices.empty()) {
+            choices = templates();
+            start = choices[0].name;
+        }
+        const char* const current = "The shader that is open now";
+        ImGui::SetNextItemWidth(-em * 8);
+        if (ImGui::BeginCombo("Start from", start.empty() ? current : start.c_str(), ImGuiComboFlags_HeightLarge)) {
+            for (const Template& item : choices) {
+                if (ImGui::Selectable(item.name.c_str(), item.name == start)) start = item.name;
+                ImGui::SetItemTooltip("%s", item.about.c_str());
+            }
+            ImGui::Separator();
+            if (ImGui::Selectable(current, start.empty())) start.clear();
+            ImGui::EndCombo();
+        }
+        for (const Template& item : choices)
+            if (item.name == start) ImGui::TextDisabled("%s", item.about.c_str());
         create |= ImGui::Button("Create");
         if (create) action = Action::Create;
         ImGui::SameLine();

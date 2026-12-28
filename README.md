@@ -111,6 +111,7 @@ are also readable here:
 - [Troubleshooting](docs/6-troubleshooting.md)
 - [The .shady format](docs/7-shady-format.md)
 - [AI tools (MCP)](docs/8-mcp.md)
+- [Templates](docs/9-templates.md)
 
 ## Test
 
@@ -119,7 +120,8 @@ slangc and a display; on a headless Linux machine use `xvfb-run` with a software
 
 ## Releasing
 
-Push a tag such as `v1.0.0`. The pipeline builds all three platforms and publishes a GitHub release.
+Push a tag such as `v1.0.0`. The pipeline builds and tests all three platforms and publishes a GitHub
+release. It runs only for tags, so run the test above before you push one.
 
 ## License
 

@@ -324,18 +324,23 @@ def receive(name):
 
 
 next_check = 0.0
+busy = False  # building shows a progress dialog, and that runs tick again
 
 
 def tick(_):
-    global next_check
+    global next_check, busy
     if time.monotonic() < next_check:
         return
     next_check = time.monotonic() + 0.5
     write_json(os.path.join(BOX, "project.json"), HELLO)  # its age tells Shady that the editor is open
-    if unreal.AssetRegistryHelpers.get_asset_registry().is_loading_assets():
+    if busy or unreal.AssetRegistryHelpers.get_asset_registry().is_loading_assets():
         return
-    for manifest in glob.glob(os.path.join(BOX, "inbox", "*", "shady.json")):
-        receive(os.path.basename(os.path.dirname(manifest)))
+    busy = True
+    try:
+        for manifest in glob.glob(os.path.join(BOX, "inbox", "*", "shady.json")):
+            receive(os.path.basename(os.path.dirname(manifest)))
+    finally:
+        busy = False
 
 
 def goodbye():

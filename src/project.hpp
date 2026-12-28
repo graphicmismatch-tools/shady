@@ -26,10 +26,20 @@ std::string writeProject(const std::vector<Project>& shaders, size_t active, con
 // `shaders` has at least one entry afterwards.
 bool readProject(const std::string& text, const std::filesystem::path& folder, std::vector<Project>& shaders, size_t& active, std::string& error);
 
-// Creates `parent`/`name`/ with a .slang holding `source` and a .shady next to it.
+// What a new shader can start from: shaders/default.slang, then everything in shaders/templates.
+struct Template {
+    std::string name, about;
+    std::filesystem::path file;
+};
+std::vector<Template> templates();
+
+// The whole source, and the mesh, camera and so on that go with it. `name` ignores case.
+bool readTemplate(const std::string& name, std::string& source, Project& settings, std::string& error);
+
+// Creates `parent`/`name`/ with a .slang holding `source` and a .shady next to it, with these settings.
 // Never touches an existing folder. Returns the .shady path, or an empty path and `error`.
 std::filesystem::path createProject(const std::filesystem::path& parent, const std::string& name,
-                                    const std::string& source, std::string& error);
+                                    const std::string& source, std::string& error, Project settings = {});
 
 // The window listing recent projects and creating new ones.
 class ProjectManager {
@@ -44,7 +54,7 @@ public:
 
     std::filesystem::path chosen; // for Open
     std::string name = "my_shader", parent; // for Create
-    bool copyCurrent = false;
+    std::string start; // name of the template; empty: the shader that is open
     std::string error;
 
     std::vector<std::filesystem::path> recent; // newest first
@@ -53,4 +63,5 @@ private:
     void store() const;
 
     std::filesystem::path listFile;
+    std::vector<Template> choices;
 };

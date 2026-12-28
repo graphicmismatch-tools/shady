@@ -89,8 +89,8 @@ ShadyInstance ComputeInstance(ShadyCompute c, ShadyInstance previous)
     ShadyInstance result = previous;
     if (c.frame == 0u)
     {
-        float side = ceil(sqrt(float(c.count)));
-        float row = floor(float(c.id) / side);
+        float side = ceil(sqrt(float(c.count)) - 0.001); // GPUs round a little: sqrt(9.0) can be over 3
+        float row = floor((float(c.id) + 0.5) / side);
         float2 ground = (float2(float(c.id) - row * side, row) - 0.5 * (side - 1.0)) * c.spread;
         result.positionScale = float4(ground.x, 4.0 + 6.0 * hash(float(c.id)), ground.y, 1.0);
         result.colorExtrude = float4(1.0, 0.6, 0.3, 0.0);

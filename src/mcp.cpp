@@ -24,7 +24,7 @@ namespace {
 // From 2026-07-28 on, every request names its version. Before that, clients started with `initialize`.
 constexpr const char* kModernVersion = "2026-07-28";
 constexpr const char* kLegacyVersions[] = {"2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"};
-constexpr const char* kServerInfo = R"({"name": "shady", "title": "Shady", "version": "0.5.0"})";
+constexpr const char* kServerInfo = R"({"name": "shady", "title": "Shady", "version": "0.6.0"})";
 constexpr const char* kInstructions =
     "Shady is a workbench for .slang shaders: a compute pass places instances of a mesh, vertex and fragment draw them, and an optional "
     "PostProcess changes the image. An optional LitSurface lets the engine light the object. A .shady project holds one or more shaders, each with its own mesh, textures and values. "
@@ -50,12 +50,12 @@ const std::vector<Tool>& tools() {
         {"list_projects", "List the projects used recently in Shady, and the folder for new ones.", true, {}},
         {"create_project", "Create a folder with a .shady project and its first shader. Never overwrites.", false,
          {{"name!", "string", "Name of the project, folder and shader"}, {"folder", "string", "Where to create it. Default: the folder Shady uses"},
-          {"source", "string", "Slang source. Default: Shady's example, a good starting point"}}},
+          {"source", "string", "Slang source"}, {"template", "string", "What to start from instead of a source: Example, Blank, PBR, Toon and more. See docs page '9-templates'"}}},
         {"read_project", "Read a project: the settings and the source of every shader in it.", true, {kInput}},
         {"write_shader", "Replace the whole source of a shader and compile it. It is saved even if it does not compile; the errors are returned.", false,
          {kInput, kShader, {"source!", "string", "The complete Slang source"}}},
         {"add_shader", "Add another shader to a project. Uses <name>.slang next to the project if it exists, else creates it.", false,
-         {kProject, {"name!", "string", "Name without .slang"}, {"source", "string", "Slang source for a new file. Default: Shady's example"}}},
+         {kProject, {"name!", "string", "Name without .slang"}, {"source", "string", "Slang source for a new file"}, {"template", "string", "What to start from instead of a source: Example, Blank, PBR, Toon and more. See docs page '9-templates'"}}},
         {"update_project", "Change settings of one shader in a project, such as {\"mesh\": \"Sphere\", \"instances\": 200, \"parameters\": {\"_RimPower\": 3}}. Settings that are not named stay.", false,
          {kProject, kShader, {"settings!", "object", "Keys as in the .shady format, see docs page '7-shady-format'"}}},
         {"compile", "Compile a shader. Returns errors, or its parameters and textures.", true, {kInput, kShader}},
@@ -201,9 +201,15 @@ std::string compileReport(Document& document) {
     return out;
 }
 
-std::string defaultSource() {
-    std::string text;
-    readText(resourcePath("shaders/default.slang"), text);
+// The source argument, else the template.
+std::string startSource(const Json& arguments, Project& settings) {
+    const std::string& name = arguments["template"].text;
+    if (arguments["source"].type == Json::String) {
+        if (!name.empty()) throw Failure{"give a source or a template, not both"};
+        return arguments["source"].text;
+    }
+    std::string text, error;
+    if (!readTemplate(name.empty() ? "Example" : name, text, settings, error)) throw Failure{error};
     return text;
 }
 
@@ -271,8 +277,9 @@ std::string call(const std::string& tool, const Json& arguments) {
         const std::string& folder = arguments["folder"].text;
         std::error_code ec;
         std::string error;
-        const fs::path created = createProject(fs::absolute(fromUtf8(folder.empty() ? projects.parent : folder), ec), arguments["name"].text,
-                                               arguments["source"].type == Json::String ? arguments["source"].text : defaultSource(), error);
+        Project settings;
+        const std::string source = startSource(arguments, settings);
+        const fs::path created = createProject(fs::absolute(fromUtf8(folder.empty() ? projects.parent : folder), ec), arguments["name"].text, source, error, settings);
         if (created.empty()) throw Failure{error};
         projects.remember(created);
         return "Created " + utf8(created);
@@ -303,8 +310,11 @@ std::string call(const std::string& tool, const Json& arguments) {
         std::error_code ec;
         const bool exists = fs::exists(file, ec);
         if (exists && arguments["source"].type == Json::String) throw Failure{utf8(file) + " already exists. Leave out the source to add it as it is."};
-        if (!exists) write(file, arguments["source"].type == Json::String ? arguments["source"].text : defaultSource());
+        if (exists && !arguments["template"].text.empty()) throw Failure{utf8(file) + " already exists. Leave out the template to add it as it is."};
+        Project settings;
+        if (!exists) write(file, startSource(arguments, settings));
         Document& added = opened.documents.emplace_back();
+        added.settings = settings;
         added.settings.shader = file;
         readText(file, added.source);
         opened.save();
