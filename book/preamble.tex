@@ -1,0 +1,111 @@
+\documentclass[10pt,twoside,openany,chapterprefix=true,headings=big]{scrbook}
+\usepackage[paperwidth=19cm,paperheight=25cm,inner=2.3cm,outer=1.9cm,top=2.1cm,bottom=2.2cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{newpxtext}
+\usepackage{amsmath}
+\usepackage{newpxmath}
+\usepackage[scaled=0.95,varqu]{inconsolata}
+\usepackage{microtype}
+\DisableLigatures{encoding=T1,family=tt*}
+\usepackage{graphicx,booktabs,tabularx,multicol,enumitem,caption,imakeidx,scrlayer-scrpage}
+\usepackage{pgffor,tikz,pgfplots}
+\usepackage[most]{tcolorbox}
+\usepackage[hidelinks,pdfusetitle,bookmarksnumbered]{hyperref}
+\pgfplotsset{compat=1.17}
+\usetikzlibrary{arrows.meta,calc,angles,quotes,positioning,patterns,decorations.pathreplacing,shadings}
+\tcbuselibrary{listings,breakable,skins}
+\makeindex[intoc,columns=2]
+\graphicspath{{figures/}}
+
+% --- Colors ---------------------------------------------------------------
+\definecolor{ink}{HTML}{1D2433}
+\definecolor{accent}{HTML}{2F6FDE}
+\definecolor{warm}{HTML}{D9622B}
+\definecolor{leaf}{HTML}{2E8B57}
+\definecolor{plum}{HTML}{7B4FB5}
+\definecolor{codeback}{HTML}{F5F7FA}
+\definecolor{codetype}{HTML}{1F7A8C}
+\definecolor{codekey}{HTML}{2F55B8}
+\definecolor{codecomment}{HTML}{6A7F5A}
+\definecolor{codebuiltin}{HTML}{8A4FA3}
+
+% --- Headings -------------------------------------------------------------
+\addtokomafont{disposition}{\color{ink}}
+\setkomafont{chapterprefix}{\normalfont\large\sffamily\color{accent}}
+\setkomafont{pagehead}{\normalfont\small\sffamily\color{ink!70}}
+\clearpairofpagestyles
+\ohead{\pagemark}
+\ihead{\headmark}
+\automark[section]{chapter}
+\setcounter{tocdepth}{1}
+\setcounter{secnumdepth}{1}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.55em plus 0.15em minus 0.1em}
+\setlist{itemsep=0.15em,topsep=0.2em,parsep=0.1em}
+\captionsetup{font=small,labelfont={bf,sf},skip=5pt}
+\emergencystretch=2em
+\raggedbottom
+
+% --- Code -----------------------------------------------------------------
+\lstdefinelanguage{Slang}{
+  morekeywords={if,else,for,while,return,struct,break,continue,true,false,cbuffer,in,out,inout,const},
+  morekeywords=[2]{float,float2,float3,float4,int,uint,bool,void,float4x4,float3x3,
+    ShadyInstance,ShadyCompute,ShadyVertex,ShadySurface,ShadyMaterial,Hit},
+  morekeywords=[3]{sin,cos,tan,asin,acos,atan,pow,exp,exp2,log,log2,sqrt,abs,sign,floor,ceil,round,frac,min,max,clamp,saturate,
+    lerp,step,smoothstep,length,distance,dot,cross,normalize,reflect,refract,ddx,ddy,fwidth,
+    ComputeInstance,DisplaceVertex,DisplaceNormal,ShadeFragment,LitSurface,PostProcess,SampleMain,SceneColor,SceneDepth,SHADY_TEXTURE},
+  sensitive=true,morecomment=[l]{//},morestring=[b]"}
+\lstset{language=Slang,basicstyle=\ttfamily\fontsize{8.6}{10.6}\selectfont\color{ink},keywordstyle=\color{codekey}\bfseries,
+  keywordstyle=[2]\color{codetype},keywordstyle=[3]\color{codebuiltin},commentstyle=\color{codecomment}\itshape,
+  showstringspaces=false,columns=fullflexible,keepspaces=true,breaklines=true,breakindent=2em,tabsize=4,aboveskip=0pt,belowskip=0pt}
+\newtcblisting{slang}[2][]{enhanced jigsaw,breakable,listing only,colback=codeback,colframe=accent!55!ink,boxrule=0pt,leftrule=2.5pt,arc=1pt,
+  lines before break=4,boxsep=1pt,left=6pt,right=2pt,top=3pt,bottom=3pt,before skip=0.8em,after skip=0.9em,
+  title={#2},fonttitle=\small\sffamily\bfseries,coltitle=ink,colbacktitle=codeback!60!accent!18,toptitle=1.5pt,bottomtitle=1.5pt,#1}
+\newtcblisting{snippet}{enhanced jigsaw,breakable,listing only,colback=codeback,colframe=ink!30,boxrule=0pt,leftrule=1.5pt,arc=1pt,
+  boxsep=1pt,left=6pt,right=2pt,top=3pt,bottom=3pt,before skip=0.7em,after skip=0.8em}
+\newcommand{\code}[1]{\texttt{\detokenize{#1}}}
+\newcommand{\ui}[1]{\textsf{\small #1}}
+\newcommand{\key}[1]{\tcbox[on line,boxsep=0pt,left=3pt,right=3pt,top=1.5pt,bottom=1.5pt,arc=2pt,boxrule=0.4pt,colback=white,colframe=ink!50]{\footnotesize\sffamily #1}}
+
+% --- Boxes ----------------------------------------------------------------
+\newtcolorbox{bookbox}[2]{enhanced,breakable,colback=#1!5,colframe=#1!75!ink,boxrule=0pt,leftrule=3pt,arc=1pt,left=8pt,right=8pt,top=5pt,bottom=6pt,
+  before skip=1em,after skip=1em,title={#2},fonttitle=\sffamily\bfseries\small,coltitle=#1!60!ink,colbacktitle=#1!5,toptitle=5pt,bottomtitle=0pt,titlerule=0pt,
+  before upper={\setlength{\parskip}{0.45em}}}
+\newenvironment{maths}[1]{\begin{bookbox}{accent}{The math: #1}}{\end{bookbox}}
+\newenvironment{pitfall}[1][Watch out]{\begin{bookbox}{warm}{#1}}{\end{bookbox}}
+\newenvironment{tryit}{\begin{bookbox}{leaf}{Try it}}{\end{bookbox}}
+\newenvironment{note}[1][Note]{\begin{bookbox}{ink}{#1}}{\end{bookbox}}
+\newenvironment{recap}{\section*{What you learned}\begin{itemize}}{\end{itemize}}
+
+% --- Tutorials ------------------------------------------------------------
+\newcounter{tutorial}[chapter]
+\newcounter{tutstep}[tutorial]
+\counterwithin*{tutstep}{section}
+\renewcommand{\thetutorial}{\thechapter.\arabic{tutorial}}
+\newcommand{\tutorial}[2]{\refstepcounter{tutorial}\addsec{Tutorial \thetutorial: #1}%
+  \begin{tcolorbox}[enhanced,colback=plum!6,colframe=plum!70!ink,boxrule=0pt,leftrule=3pt,arc=1pt,left=8pt,top=5pt,bottom=5pt]\textsf{\textbf{\small You will make:}} #2\end{tcolorbox}}
+\newcommand{\step}[1]{\par\addvspace{0.9em}\refstepcounter{tutstep}\noindent
+  \tcbox[on line,boxsep=0pt,left=5pt,right=5pt,top=2.5pt,bottom=2.5pt,arc=2pt,boxrule=0pt,colback=plum!80!ink]{\color{white}\sffamily\bfseries\footnotesize Step \arabic{tutstep}}%
+  \hspace{0.6em}{\sffamily\bfseries #1}\par\nopagebreak\addvspace{0.2em}}
+
+% --- Exercises and solutions ----------------------------------------------
+\newcounter{exercise}[chapter]
+\renewcommand{\theexercise}{\thechapter.\arabic{exercise}}
+\newenvironment{exercises}{\section*{Exercises}\begin{list}{\textsf{\textbf{\theexercise}}}{\usecounter{exercise}\setlength{\leftmargin}{2.7em}\setlength{\labelwidth}{2.2em}\setlength{\itemsep}{0.35em}}}{\end{list}}
+
+% --- Pictures -------------------------------------------------------------
+\newcommand{\chkey}{start}
+\newcommand{\bookchapter}[2]{\renewcommand{\chkey}{#1}\chapter{#2}\label{#1}}
+\newcommand{\shot}[3][0.5]{\par\addvspace{0.7em}\noindent\begin{minipage}{\linewidth}\centering\includegraphics[width=#1\linewidth]{\chkey-#2}\captionof{figure}{#3}\label{fig:\chkey-#2}\end{minipage}\par\addvspace{0.9em}}
+\newcommand{\shots}[3][0.32]{\par\addvspace{0.7em}\noindent\begin{minipage}{\linewidth}\centering
+  \foreach \picture in {#2}{\includegraphics[width=#1\linewidth]{\chkey-\picture}\hspace{0.012\linewidth}}\captionof{figure}{#3}\end{minipage}\par\addvspace{0.9em}}
+\newenvironment{diagram}[1]{\def\diagramcaption{#1}\par\addvspace{0.7em}\noindent\minipage{\linewidth}\centering}{\captionof{figure}{\diagramcaption}\endminipage\par\addvspace{0.9em}}
+\newcommand{\curve}[1]{\addplot[accent,very thick,samples=240,no marks]{#1};}
+\pgfplotsset{book/.style={width=6.2cm,height=4.2cm,axis lines=middle,axis line style={ink!60},tick label style={font=\scriptsize},label style={font=\small},
+  xlabel style={right},ylabel style={above},grid=major,grid style={ink!10},trig format plots=rad,every axis title/.append style={font=\small\sffamily}}}
+\tikzset{>=Latex,vec/.style={->,very thick},block/.style={draw=ink!60,rounded corners=2pt,fill=accent!8,align=center,font=\small\sffamily,minimum height=0.9cm,inner sep=5pt}}
+\newcommand{\term}[1]{\textbf{#1}\index{#1}}
+\newcommand{\idx}[1]{\index{#1@\texttt{\detokenize{#1}}}}
+\renewcommand{\vv}[1]{\mathbf{#1}}
+\newcommand{\hatv}[1]{\hat{\mathbf{#1}}}

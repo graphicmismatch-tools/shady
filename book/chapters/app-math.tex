@@ -1,0 +1,90 @@
+\bookchapter{app-math}{The math on a few pages}
+
+Everything here is explained in the chapters. This is the place to look things up.
+
+\section{Numbers and functions}
+
+\begin{center}\small
+\begin{tabularx}{\linewidth}{lX}
+\toprule
+$x^a\,x^b=x^{a+b}$, $\;(x^a)^b=x^{ab}$ & Powers. $x^0=1$, $x^{-1}=1/x$, $x^{1/2}=\sqrt x$\\
+$e^{a+b}=e^a\,e^b$, $\;\ln(ab)=\ln a+\ln b$ & The logarithm is the inverse of the exponential function\\
+$a^x=e^{x\ln a}$, $\;\log_2x=\ln x/\ln2$ & Every power can be written with $e$. That is what \code{pow} does\\
+$\lfloor x\rfloor$ and $x-\lfloor x\rfloor$ & \code{floor} and \code{frac}: the whole and the remaining part\\
+$a+(b-a)\,t$ & \code{lerp(a, b, t)}\\
+$\frac{x-a}{b-a}$ & The opposite: where does $x$ lie between $a$ and $b$?\\
+$t^2(3-2t)$ & The curve of \code{smoothstep}. Its slope is 0 at both ends\\
+$1+q+q^2+\dots=\frac1{1-q}$ & Geometric series, for $|q|<1$. With $q=\frac12$: layered noise\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\section{Angles}
+
+A full turn is $2\pi\approx6.2832$ radians, which is 360 degrees. A right angle is $1.5708$.
+
+\begin{center}\small
+\begin{tabular}{l|ccccccccc}
+angle & 0 & $30^\circ$ & $45^\circ$ & $60^\circ$ & $90^\circ$ & $180^\circ$ & $270^\circ$\\
+radians & 0 & 0.524 & 0.785 & 1.047 & 1.571 & 3.142 & 4.712\\\midrule
+$\cos$ & 1 & 0.866 & 0.707 & 0.5 & 0 & $-1$ & 0\\
+$\sin$ & 0 & 0.5 & 0.707 & 0.866 & 1 & 0 & $-1$\\
+\end{tabular}
+\end{center}
+
+\begin{align*}
+\sin^2a+\cos^2a&=1 & \sin(a+\tfrac\pi2)&=\cos a\\
+\cos(a+b)&=\cos a\cos b-\sin a\sin b & \cos2a&=2\cos^2a-1\\
+\sin(a+b)&=\sin a\cos b+\cos a\sin b & \sin2a&=2\sin a\cos a
+\end{align*}
+
+A wave: $A\sin(kx-\omega t)$ has the height $A$, the length $2\pi/k$, the period $2\pi/\omega$, and it travels with the speed $\omega/k$.
+
+\section{Vectors}
+
+\begin{center}\small
+\begin{tabularx}{\linewidth}{lX}
+\toprule
+$|\vv v|=\sqrt{x^2+y^2+z^2}$ & Length\\
+$\hatv v=\vv v/|\vv v|$ & Unit vector: only the direction\\
+$\vv a\cdot\vv b=a_xb_x+a_yb_y+a_zb_z=|\vv a||\vv b|\cos\theta$ & Dot product: how much two directions agree\\
+$(\vv v\cdot\hatv n)\,\hatv n$ & The part of $\vv v$ along $\hatv n$\\
+$\vv v-(\vv v\cdot\hatv n)\,\hatv n$ & The rest, perpendicular to $\hatv n$\\
+$\vv a\times\vv b$ & Perpendicular to both. The length is $|\vv a||\vv b|\sin\theta$, the area of the parallelogram\\
+$\vv d-2(\vv d\cdot\hatv n)\,\hatv n$ & Reflection\\
+$(x\cos a-y\sin a,\;x\sin a+y\cos a)$ & Rotation by the angle $a$\\
+$\vv o+t\,\vv r$ & Ray: from $\vv o$ in the direction $\vv r$\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\section{Slopes and sums}
+
+The \term{derivative} $f'(x)$ is the slope of the curve at $x$: how much $f$ changes for a tiny step, divided by the step. On a computer: $\frac{f(x+e)-f(x)}{e}$ with a small $e$, or better $\frac{f(x+e)-f(x-e)}{2e}$.
+
+\begin{center}\small
+\begin{tabular}{c|cccccc}
+$f$ & $x^n$ & $\sin x$ & $\cos x$ & $e^{kx}$ & $\ln x$ & $f(g(x))$\\\midrule
+$f'$ & $n\,x^{n-1}$ & $\cos x$ & $-\sin x$ & $k\,e^{kx}$ & $1/x$ & $f'(g(x))\,g'(x)$\\
+\end{tabular}
+\end{center}
+
+If $f$ depends on several numbers, the \term{gradient} $\nabla f$ collects the slopes along each axis. It points uphill.
+
+The \term{integral} is a sum of many thin slices. Wherever this book needs one, we take a few dozen slices and add them up in a loop.
+
+\section{Shapes and distances}
+
+\begin{center}\small
+\begin{tabular}{ll}
+\toprule
+Disc or ball, radius $r$ & $|\vv p|-r$\\
+Half plane or floor & $\vv p\cdot\hatv n-h$\\
+Segment from $\vv a$ to $\vv b$ & $|\vv p-\vv a-t(\vv b-\vv a)|$ with $t=\operatorname{saturate}\frac{(\vv p-\vv a)\cdot(\vv b-\vv a)}{|\vv b-\vv a|^2}$\\
+Box, half size $\vv b$ & $|\max(\vv q,0)|+\min(\max(q_x,q_y,q_z),0)$ with $\vv q=|\vv p|-\vv b$\\
+Ring & $\bigl|(\sqrt{x^2+z^2}-R,\;y)\bigr|-r$\\
+Both / overlap / $a$ without $b$ & $\min(a,b)$ / $\max(a,b)$ / $\max(a,-b)$\\
+Rounded / hollow & $d-r$ / $|d|-w$\\
+\bottomrule
+\end{tabular}
+\end{center}

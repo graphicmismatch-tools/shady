@@ -1,0 +1,273 @@
+\bookchapter{ch19}{Water}
+
+Water has no color and no texture. Everything you see is the sky reflected in it, the ground shining through it, and the shape of its waves. In this chapter we make a pool, and then an ocean, and you will meet the wave that made computer-generated seas famous.
+
+\section{A swimming pool}
+
+\tutorial{Looking into a pool}{tiles, moving light and distortion on the flat canvas.}
+
+\step{A wavy surface}
+We build the water from eight sine waves that run in different directions. Each has a direction $\hatv d$, a wave number $k$ (how many radians per unit of length) and a height $a$: $\;h(\vv p)=\sum a\,\sin(k\,\hatv d\cdot\vv p+\omega t)$. The golden angle spreads the directions evenly.
+
+\step{Caustics}
+The surface works like many small lenses. They bundle the sunlight into a net of bright lines on the ground, called \term{caustics}.
+
+\begin{maths}{where light is squeezed}
+A ray that hits the water at $\vv p$ is bent by an amount that is proportional to the slope there, and lands on the ground at $\vv p'=\vv p+f\,\nabla h$, where $f$ grows with the depth. (Hills act as magnifying glasses, so light moves towards the uphill side.)
+
+Now take a tiny square of light. On the ground it is a parallelogram whose sides are the changes of $\vv p'$ in $x$ and in $y$:
+\[ (1+f\,h_{xx},\;f\,h_{xy})\qquad\text{and}\qquad(f\,h_{xy},\;1+f\,h_{yy}). \]
+Here $h_{xx}$ is the second derivative, the curvature. The area of a parallelogram with the sides $(a,b)$ and $(c,d)$ is $|ad-bc|$. The same light on a smaller area is brighter:
+\[ \text{brightness}=\frac{1}{\bigl|(1+f\,h_{xx})(1+f\,h_{yy})-(f\,h_{xy})^2\bigr|}. \]
+Where the area shrinks to nothing, there is a bright line. For a sine, the second derivative is the sine itself times $-k^2$, so we get everything in one loop.
+\end{maths}
+
+%! caustic from=canvas time=3
+\begin{slang}{Caustics from the curvature of the waves}
+// ---- Params ----
+float _Focus; // @param 1.2 range(0, 3)
+// ---- Functions ----
+// xy: slope of the water. z: brightness of the light on the ground.
+float3 PoolAt(float2 p, float time)
+{
+    float2 slope = float2(0.0, 0.0);
+    float3 curve = float3(0.0, 0.0, 0.0);                           // hxx, hyy, hxy
+    for (int i = 0; i < 8; i++)
+    {
+        float n = float(i);
+        float2 d = float2(cos(n * 2.4), sin(n * 2.4));              // golden angle
+        float k = 1.0 + 0.45 * n;
+        float height = 0.3 / (k * k);
+        float phase = dot(d, p) * k + time * sqrt(k) * 1.5 + n * 1.7;
+        slope += d * k * height * cos(phase);
+        curve -= float3(d.x * d.x, d.y * d.y, d.x * d.y) * k * k * height * sin(phase);
+    }
+    float area = (1.0 + _Focus * curve.x) * (1.0 + _Focus * curve.y) - _Focus * _Focus * curve.z * curve.z;
+    return float3(slope, 1.0 / (abs(area) + 0.12));
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float light = PoolAt(s.uv * 14.0, time).z * 0.22;
+    return float4(light, light, light, 1.0);
+}
+\end{slang}
+
+\step{Tiles under water}
+We see the tiles through the same surface, so their image is shifted by the slope too. Water swallows red light first, which is why deep water is blue. The brightness of the tiles is multiplied by the caustics, and where the slope faces the sun, there is a glint.
+
+%! pool from=caustic
+\begin{slang}[unbreakable]{The pool}
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 p = s.uv * 14.0;
+    float3 water = PoolAt(p, time);
+    float2 seen = p + water.xy * 0.7;                                // bent line of sight
+
+    float2 tile = abs(frac(seen * 0.7) - 0.5);
+    float gap = smoothstep(0.45, 0.48, max(tile.x, tile.y));
+    float2 id = floor(seen * 0.7);
+    float tint = 0.85 + 0.3 * frac(sin(dot(id, float2(12.9898, 78.233))) * 43758.5453);
+    float3 color = lerp(float3(0.35, 0.75, 0.8) * tint, float3(0.75, 0.85, 0.85), gap);
+
+    color *= 0.4 + 0.2 * PoolAt(seen, time).z;               // caustics
+    color *= float3(0.35, 0.85, 1.0);                                // red is lost on the way
+    float glint = smoothstep(0.75, 0.95, dot(normalize(float3(water.xy, 1.0)), normalize(float3(0.6, 0.5, 0.9))));
+    return float4(color + glint * 0.35, 1.0);
+}
+\end{slang}
+\shots[0.36]{caustic,pool}{Caustics alone, and the finished pool.}
+
+\section{Waves at sea}
+
+A sine wave is too round. Real waves have wide valleys and narrow crests. The reason was found by František Gerstner in Prague in 1802: water does not move forward with the wave. Each drop moves in a \emph{circle}. You can see it when you watch a cork.
+
+\begin{maths}{the Gerstner wave}
+A drop that rests at the place $x_0$ moves on a circle with the radius $a$, and each neighbor is a bit later in the cycle. With the phase $\varphi=k\,x_0-\omega t$:
+\[ x=x_0-a\sin\varphi,\qquad y=a\cos\varphi. \]
+At the crest $\varphi=0$, neighboring drops are closer together: $\frac{dx}{dx_0}=1-ka\cos\varphi$ is smallest there. The crest gets narrow. In the valley it is $1+ka$, wide. At $ka=1$ the crest is a sharp peak, and beyond that it would tie itself into a loop. So the steepness $ka$ must stay below 1. If you add several waves, the \emph{sum} of all $ka$ must.
+
+\textbf{Speed.} In deep water, gravity $g$ decides: $\omega=\sqrt{g\,k}$. Long waves travel faster than short ones. This is why the first sign of a distant storm is a long, slow swell.
+\end{maths}
+
+\begin{diagram}{Blue: a Gerstner wave with $ka=0.7$. Dashed: a sine of the same height. The circles are the paths of single drops.}
+\begin{tikzpicture}[scale=0.95]
+  \draw[ink!30] (0,0)--(12.6,0);
+  \draw[accent,very thick,domain=0:720,samples=200,variable=\t] plot ({\t*0.01745-0.7*sin(\t)},{0.7*cos(\t)});
+  \draw[warm,dashed,thick,domain=0:720,samples=100,variable=\t] plot ({\t*0.01745},{0.7*cos(\t)});
+  \foreach \t in {90,180,270,360,450,540,630} {\draw[leaf] ({\t*0.01745},0) circle(0.7); \fill[leaf] ({\t*0.01745-0.7*sin(\t)},{0.7*cos(\t)}) circle(0.07);}
+\end{tikzpicture}
+\end{diagram}
+
+\tutorial{An ocean}{from a single wave to a sea with foam and sunlight.}
+
+\step{Many waves}
+Use the \ui{Plane} with \ui{Subdivision} 4 and scale 6. Each wave is shorter than the one before it, and its direction is spread around the wind. Note that this displacement moves points sideways as well. Our normal function from \cref{ch12} does not mind.
+
+%! sea1 from=ch12/waves2 drop=_Height scale=6 sub=4 cam=0.5,0.22,3.0 time=2 color=[0.1,0.42,0.55,1] clear=[0.62,0.75,0.85]
+\begin{slang}{Gerstner waves}
+// ---- Params ----
+float _Steepness; // @param 0.75 range(0, 1)
+float _Length;    // @param 1.6 range(0.3, 4)
+float _Size;      // @param 6 range(1, 20)
+// ---- Functions ----
+float3 SeaOffset(float2 ground, float time)
+{
+    float3 offset = float3(0.0, 0.0, 0.0);
+    float size = _Length;
+    for (int i = 0; i < 10; i++)
+    {
+        float n = float(i);
+        float angle = 0.6 + 1.1 * sin(n * 2.4);  // around the wind direction
+        float2 d = float2(cos(angle), sin(angle));
+        float k = 6.2832 / size;
+        float a = _Steepness * 0.1 / k;  // ten waves share the steepness
+        float phase = k * dot(d, ground) - sqrt(9.8 * k) * time * 0.4 + n * 1.3;
+        offset.xz -= d * a * sin(phase);
+        offset.y += a * cos(phase);
+        size *= 0.74;
+    }
+    return offset;
+}
+
+float3 DisplaceVertex(ShadyVertex v, float time)
+{
+    return v.position + SeaOffset(v.position.xz * _Size, time) / _Size;
+}
+\end{slang}
+
+\code{_Size} is the size of the plane in the world, so set it to the same number as Shady's control \code{_Scale}. We multiply by it to work in units of the world, and divide to return to object space.
+
+\begin{pitfall}[Why not read \code{_Scale} itself?]
+In Shady it would work. But \code{_Scale}, \code{_InstanceSpread}, \code{_InstanceCount} and \code{_ExtrudeAmount} belong to the preview, and in an engine they have other names or do not exist. Your own parameters travel with the shader.
+\end{pitfall}
+
+\step{Sky in the water}
+Straight down we look into the water, and at a shallow angle we see the sky. That is Fresnel with $F_0=0.02$. For small ripples that are too fine for the mesh, we tilt the normal once more in the fragment stage.
+
+\step{Light inside the waves}
+Where a crest is thin, sunlight shines through it and makes it green. We approximate that by the height.
+
+\step{Foam}
+Where drops are squeezed together, the wave breaks. Height and noise are a sufficient guess here.
+
+%! sea2 from=sea1 color=[0.02,0.14,0.2,1]
+\begin{slang}{The ocean}
+// ---- Params ----
+float _Foam; // @param 0.4 range(0, 1)
+// ---- Functions ----
+float HashOf(float2 p)
+{
+    float2 q = frac(p * float2(0.3183, 0.3679) + float2(0.11, 0.37)) * 17.0;
+    return frac(q.x * q.y * 13.0 * (q.x + q.y));
+}
+
+float NoiseAt(float2 p)
+{
+    float2 cell = floor(p);
+    float2 f = p - cell;
+    f = f * f * (3.0 - 2.0 * f);
+    float a = lerp(HashOf(cell), HashOf(cell + float2(1.0, 0.0)), f.x);
+    float b = lerp(HashOf(cell + float2(0.0, 1.0)), HashOf(cell + float2(1.0, 1.0)), f.x);
+    return lerp(a, b, f.y);
+}
+
+float3 SkyAt(float3 d)
+{
+    float3 sun = normalize(float3(-0.3, 0.3, -0.9));
+    float3 color = lerp(float3(0.35, 0.52, 0.68), float3(0.06, 0.2, 0.5), pow(saturate(d.y), 0.5));
+    float near = saturate(dot(d, sun));
+    return color + float3(1.0, 0.75, 0.45) * (pow(near, 12.0) * 0.35 + pow(near, 600.0) * 12.0);
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 p = s.position.xz;
+    float2 ripple = float2(0.0, 0.0);
+    for (int i = 0; i < 6; i++)
+    {
+        float n = float(i);
+        float2 d = float2(cos(n * 2.4 + 0.5), sin(n * 2.4 + 0.5));
+        float k = 22.0 * pow(1.4, n);
+        ripple += d * cos(dot(d, p) * k + time * sqrt(k) * 1.3 + n * 2.0) * 0.022;
+    }
+    float3 normal = normalize(normalize(s.normal) + float3(ripple.x, 0.0, ripple.y));
+
+    float fresnel = 0.02 + 0.98 * pow(1.0 - saturate(dot(normal, s.view)), 5.0);
+    float3 mirror = reflect(-s.view, normal);
+    mirror.y = abs(mirror.y);
+    float height = s.position.y;
+    float3 body = s.albedo * 0.5 + float3(0.02, 0.22, 0.2) * smoothstep(-0.05, 0.22, height) * 0.6;
+    float3 color = lerp(body, SkyAt(mirror), fresnel);
+
+    float lace = NoiseAt(p * 9.0 + time * 0.2) * 0.6 + NoiseAt(p * 24.0 - time * 0.3) * 0.4;
+    float foam = smoothstep(1.0 - _Foam, 1.25 - _Foam, height * 3.2 + lace * 0.75);
+    color = lerp(color, float3(0.85, 0.9, 0.92), foam * 0.85);
+
+    float away = length(p) / _Size;  // hide the edge of the plane in haze
+    return float4(lerp(color, float3(0.35, 0.52, 0.68), smoothstep(0.3, 0.5, away)), 1.0);
+}
+\end{slang}
+%= sea_storm from=sea2 p._Steepness=1 p._Length=2.8 p._Foam=0.55
+%= sea_calm from=sea2 p._Steepness=0.3 p._Foam=0
+\shots[0.36]{sea1,sea2}{Ten Gerstner waves, and the same with sky, ripples, inner light and foam.}
+\shots[0.36]{sea_calm,sea_storm}{A calm day and a storm.}
+
+\begin{note}[Where to go from here]
+Film oceans add up tens of thousands of waves with random heights that follow measurements of real seas, using the \emph{fast Fourier transform}. The principle is the one that you have just programmed.
+\end{note}
+
+\section{Shores and waterlines}
+
+\tutorial{Waves on a beach}{a view from above, with a wet zone, foam lines and depth.}
+
+\step{Depth}
+Everything depends on the depth of the water: a slope of sand with some noise, minus a water level that rises and falls.
+
+\step{Lines of foam}
+Lines of equal depth follow the shore by themselves. A sine of the depth, moved by time, gives foam lines that roll in and fade.
+
+%! beach from=ch07/fbm drop=_Zoom time=1.2
+\begin{slang}[unbreakable]{A beach from above}
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 p = s.uv * 3.0;
+    // height of the sand
+    float ground = (s.uv.x - 0.55) * 1.6 + (LayeredNoise(p * 0.8) - 0.5) * 0.9;
+    float level = 0.05 * sin(time * 0.9);
+    float depth = level - ground;  // positive under water
+
+    float grain = LayeredNoise(p * 30.0);
+    float3 sand = lerp(float3(0.62, 0.45, 0.26), float3(0.85, 0.7, 0.47), grain);
+    float wet = smoothstep(-0.12, -0.04, depth);  // where water just was
+    sand *= lerp(1.0, 0.55, wet);
+
+    float3 passes = exp(-max(depth, 0.0) * float3(7.0, 1.6, 1.0));  // red is lost first
+    float3 water = sand * passes * float3(0.8, 1.0, 1.0) + float3(0.0, 0.10, 0.16) * (1.0 - passes);
+    float lace = LayeredNoise(p * 7.0 + float2(time * 0.2, 0.0));
+    float rolling = sin(depth * 32.0 + time * 1.8 + lace * 4.0);
+    float foam = smoothstep(0.75, 0.95, rolling) * exp(-depth * 3.5) * smoothstep(0.35, 0.6, lace);
+    foam = max(foam, (1.0 - smoothstep(0.0, 0.035, depth)) * smoothstep(0.3, 0.5, lace));
+    water = lerp(water, float3(0.95, 0.97, 0.97), foam);
+    return float4(lerp(sand, water, smoothstep(0.0, 0.008, depth)), 1.0);
+}
+\end{slang}
+\shot[0.38]{beach}{The color of water is a matter of depth: \code{exp(-depth * ...)}, for each channel.}
+
+The function $e^{-kd}$ appears because each centimeter of water removes the same \emph{fraction} of the light that is left. This is the law of Beer and Lambert, and in \cref{ch27} it makes clouds.
+
+\begin{recap}
+  \item Water is reflection (Fresnel), what lies below (absorbed with depth), and slopes.
+  \item Caustics are bright where the light is squeezed together: one divided by the area.
+  \item Gerstner waves move points in circles, which makes crests sharp. Long waves are faster.
+  \item Large waves belong in the vertex stage, ripples in the normal.
+\end{recap}
+
+\begin{exercises}
+  \item Throw a coin into the pool: it sinks, gets bluer and swings from side to side.
+  \item Add rain to the pool: rings that appear at random places (\cref{ch07}).
+  \item Turn the ocean into lava: glowing cracks where the waves are low, and a slow, thick motion.
+  \item Let a paper boat, or a plain cube, float on the waves: a second instance that uses \code{SeaOffset} at its own place. How do you find its tilt?
+  \item Make a sunset over the sea. Which three colors do you have to change?
+  \item Derive the exact normal of a single Gerstner wave from the two derivatives of the position.
+\end{exercises}

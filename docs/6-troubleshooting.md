@@ -36,7 +36,7 @@ folder together, or load the files again and save.
 ## The viewport is empty
 
 - Turn *Compute pass* off. If a white grid appears, the compute stage writes bad positions.
-- Check that `_Scale` is not 0, and press *Reset camera*.
+- Check that `_Scale` is not 0, and press *Reset camera*, or *Front view* for a flat *Quad*.
 - Try *Wireframe*, and set *Instances* to 1.
 - Dividing by zero or taking the square root of a negative number gives NaN, which makes geometry
   vanish.

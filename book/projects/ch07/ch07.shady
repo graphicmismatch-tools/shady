@@ -1,0 +1,187 @@
+{
+ "shady": 2,
+ "active": 0,
+ "shaders": [
+  {
+   "shader": "hash.slang",
+   "mesh": "Quad",
+   "subdivision": 0,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0,
+    0,
+    1.18
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ]
+  },
+  {
+   "shader": "stars1.slang",
+   "mesh": "Quad",
+   "subdivision": 0,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0,
+    0,
+    1.18
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ]
+  },
+  {
+   "shader": "stars2.slang",
+   "mesh": "Quad",
+   "subdivision": 0,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0,
+    0,
+    1.18
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ]
+  },
+  {
+   "shader": "noise.slang",
+   "mesh": "Quad",
+   "subdivision": 0,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0,
+    0,
+    1.18
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ]
+  },
+  {
+   "shader": "fbm.slang",
+   "mesh": "Quad",
+   "subdivision": 0,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0,
+    0,
+    1.18
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ]
+  },
+  {
+   "shader": "clouds1.slang",
+   "mesh": "Quad",
+   "subdivision": 0,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0,
+    0,
+    1.18
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ]
+  },
+  {
+   "shader": "clouds2.slang",
+   "mesh": "Quad",
+   "subdivision": 0,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0,
+    0,
+    1.18
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ]
+  },
+  {
+   "shader": "noise3.slang",
+   "mesh": "Quad",
+   "subdivision": 0,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0,
+    0,
+    1.18
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ],
+   "time": 5
+  },
+  {
+   "shader": "gradient.slang",
+   "mesh": "Quad",
+   "subdivision": 0,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0,
+    0,
+    1.18
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ]
+  },
+  {
+   "shader": "contours.slang",
+   "mesh": "Quad",
+   "subdivision": 0,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0,
+    0,
+    1.18
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ]
+  }
+ ]
+}

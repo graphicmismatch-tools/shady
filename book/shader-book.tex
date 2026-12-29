@@ -1,0 +1,78 @@
+\input{preamble}
+\usepackage[nameinlink]{cleveref}
+\title{Shaders from Scratch}
+\subtitle{Learn the math and the code, one picture at a time, with Slang and Shady}
+\author{graphicmismatch}
+\newcommand{\tile}[3]{\begin{scope}[shift={($(current page.north west)+(#1*4.75,-#2*4.75-4.75)$)}]\clip (0,0) rectangle (4.76,4.76);\node[inner sep=0] at (2.38,2.38) {\includegraphics[height=4.8cm]{#3}};\end{scope}}
+\begin{document}
+\frontmatter
+\begin{titlepage}
+\begin{tikzpicture}[remember picture,overlay]
+  \fill[ink!92!black] (current page.south west) rectangle (current page.north east);
+  \tile{0}{0}{ch20-planet2}\tile{1}{0}{ch23-meadow2}\tile{2}{0}{ch26-duck}\tile{3}{0}{ch30-globe}
+  \tile{0}{1}{ch27-nebula}\tile{1}{1}{ch19-sea2}\tile{2}{1}{ch16-pbr2}\tile{3}{1}{ch30-portal2}
+  \tile{0}{2}{ch18-bubble}\tile{1}{2}{ch26-temple}\tile{2}{2}{ch21-dahlia}\tile{3}{2}{ch20-star}
+  \node[anchor=south west,white,align=left,inner sep=0] at ($(current page.south west)+(2,2.2)$) {%
+    {\sffamily\bfseries\fontsize{36}{42}\selectfont Shaders from Scratch}\\[0.5cm]
+    {\sffamily\large Learn the math and the code, one picture at a time,}\\[0.12cm]{\sffamily\large with Slang and Shady}\\[1.3cm]
+    {\sffamily graphicmismatch}};
+\end{tikzpicture}
+\end{titlepage}
+\thispagestyle{empty}
+\vspace*{\fill}
+{\small \textbf{Shaders from Scratch}\\ by graphicmismatch
+
+The text and the code are part of Shady, \url{https://github.com/graphicmismatch-tools/shady}, and are free to use under the MIT license. That includes every shader: use them in your games, films and installations.
+
+Unity, Unreal Engine and Godot are trademarks of their owners, who have nothing to do with this book.
+
+Typeset with \LaTeX. All shader pictures were rendered with Shady.\par}
+\clearpage
+\tableofcontents
+\input{chapters/preface}
+\mainmatter
+\part{The flat canvas}
+\input{chapters/ch01}
+\input{chapters/ch02}
+\input{chapters/ch03}
+\input{chapters/ch04}
+\input{chapters/ch05}
+\input{chapters/ch06}
+\input{chapters/ch07}
+\input{chapters/ch08}
+\input{chapters/ch09}
+\part{Into space}\label{part:space}
+\input{chapters/ch10}
+\input{chapters/ch11}
+\input{chapters/ch12}
+\input{chapters/ch13}
+\part{Materials and landscapes}\label{part:materials}
+\input{chapters/ch14}
+\input{chapters/ch15}
+\input{chapters/ch16}
+\input{chapters/ch17}
+\input{chapters/ch18}
+\input{chapters/ch19}
+\input{chapters/ch20}
+\part{Crowds and motion}
+\input{chapters/ch21}
+\input{chapters/ch22}
+\input{chapters/ch23}
+\part{The finished image}
+\input{chapters/ch24}
+\input{chapters/ch25}
+\part{Worlds made of formulas}
+\input{chapters/ch26}
+\input{chapters/ch27}
+\part{The craft}
+\input{chapters/ch28}
+\input{chapters/ch29}
+\input{chapters/ch30}
+\appendix
+\input{chapters/app-math}
+\input{chapters/app-ref}
+\input{chapters/sol}
+\input{chapters/app-glossary}
+\backmatter
+\printindex
+\end{document}

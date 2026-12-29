@@ -113,6 +113,9 @@ are also readable here:
 - [AI tools (MCP)](docs/8-mcp.md)
 - [Templates](docs/9-templates.md)
 
+New to shaders? [Shaders from Scratch](book/README.md) is a textbook that starts at zero: 30 chapters of step by step
+tutorials, from a red square to oceans, planets and ray marching.
+
 ## Test
 
 `ctest --test-dir build/linux` compiles, renders, breaks a shader on purpose, and exports. It needs

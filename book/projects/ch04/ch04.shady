@@ -1,0 +1,286 @@
+{
+ "shady": 2,
+ "active": 0,
+ "shaders": [
+  {
+   "shader": "dist.slang",
+   "mesh": "Quad",
+   "subdivision": 0,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0,
+    0,
+    1.18
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ]
+  },
+  {
+   "shader": "disc_hard.slang",
+   "mesh": "Quad",
+   "subdivision": 0,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0,
+    0,
+    1.18
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ]
+  },
+  {
+   "shader": "disc.slang",
+   "mesh": "Quad",
+   "subdivision": 0,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0,
+    0,
+    1.18
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ]
+  },
+  {
+   "shader": "effects.slang",
+   "mesh": "Quad",
+   "subdivision": 0,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0,
+    0,
+    1.18
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ]
+  },
+  {
+   "shader": "rings.slang",
+   "mesh": "Quad",
+   "subdivision": 0,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0,
+    0,
+    1.18
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ]
+  },
+  {
+   "shader": "shapes.slang",
+   "mesh": "Quad",
+   "subdivision": 0,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0,
+    0,
+    1.18
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ]
+  },
+  {
+   "shader": "shape_round.slang",
+   "mesh": "Quad",
+   "subdivision": 0,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0,
+    0,
+    1.18
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ]
+  },
+  {
+   "shader": "shape_line.slang",
+   "mesh": "Quad",
+   "subdivision": 0,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0,
+    0,
+    1.18
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ]
+  },
+  {
+   "shader": "op_union.slang",
+   "mesh": "Quad",
+   "subdivision": 0,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0,
+    0,
+    1.18
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ]
+  },
+  {
+   "shader": "op_subtract.slang",
+   "mesh": "Quad",
+   "subdivision": 0,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0,
+    0,
+    1.18
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ]
+  },
+  {
+   "shader": "op_smooth.slang",
+   "mesh": "Quad",
+   "subdivision": 0,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0,
+    0,
+    1.18
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ]
+  },
+  {
+   "shader": "face1.slang",
+   "mesh": "Quad",
+   "subdivision": 0,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0,
+    0,
+    1.18
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ]
+  },
+  {
+   "shader": "face2.slang",
+   "mesh": "Quad",
+   "subdivision": 0,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0,
+    0,
+    1.18
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ]
+  },
+  {
+   "shader": "face3.slang",
+   "mesh": "Quad",
+   "subdivision": 0,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0,
+    0,
+    1.18
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ],
+   "time": 0.5
+  },
+  {
+   "shader": "lava.slang",
+   "mesh": "Quad",
+   "subdivision": 0,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0,
+    0,
+    1.18
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ],
+   "time": 3,
+   "parameters": {
+    "_Melt": [
+     0.3,
+     0,
+     0,
+     0
+    ]
+   }
+  }
+ ]
+}

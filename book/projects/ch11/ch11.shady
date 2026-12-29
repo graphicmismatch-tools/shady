@@ -1,0 +1,226 @@
+{
+ "shady": 2,
+ "active": 0,
+ "shaders": [
+  {
+   "shader": "lambert.slang",
+   "mesh": "Sphere",
+   "subdivision": 2,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0.7,
+    0.4,
+    1.5
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ],
+   "baseColor": [
+    0.85,
+    0.35,
+    0.2,
+    1
+   ]
+  },
+  {
+   "shader": "hemi.slang",
+   "mesh": "Sphere",
+   "subdivision": 2,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0.7,
+    0.4,
+    1.5
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ],
+   "baseColor": [
+    0.85,
+    0.35,
+    0.2,
+    1
+   ]
+  },
+  {
+   "shader": "blinn.slang",
+   "mesh": "Sphere",
+   "subdivision": 2,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0.7,
+    0.4,
+    1.5
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ],
+   "baseColor": [
+    0.85,
+    0.35,
+    0.2,
+    1
+   ]
+  },
+  {
+   "shader": "rim.slang",
+   "mesh": "Sphere",
+   "subdivision": 2,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0.7,
+    0.4,
+    1.5
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ],
+   "baseColor": [
+    0.85,
+    0.35,
+    0.2,
+    1
+   ]
+  },
+  {
+   "shader": "lamps.slang",
+   "mesh": "Sphere",
+   "subdivision": 2,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0.7,
+    0.4,
+    1.5
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ],
+   "time": 1.2,
+   "baseColor": [
+    0.8,
+    0.8,
+    0.8,
+    1
+   ]
+  },
+  {
+   "shader": "spot.slang",
+   "mesh": "Plane",
+   "subdivision": 2,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0.5,
+    0.7,
+    2.3
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ],
+   "time": 0.4,
+   "baseColor": [
+    0.8,
+    0.8,
+    0.8,
+    1
+   ],
+   "scale": 3
+  },
+  {
+   "shader": "wax.slang",
+   "mesh": "Sphere",
+   "subdivision": 2,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0.7,
+    0.4,
+    1.5
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ],
+   "baseColor": [
+    0.9,
+    0.55,
+    0.35,
+    1
+   ],
+   "time": 0
+  },
+  {
+   "shader": "velvet.slang",
+   "mesh": "Sphere",
+   "subdivision": 2,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0.7,
+    0.4,
+    1.5
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ],
+   "baseColor": [
+    0.45,
+    0.02,
+    0.12,
+    1
+   ]
+  },
+  {
+   "shader": "brushed.slang",
+   "mesh": "Sphere",
+   "subdivision": 2,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0.7,
+    0.4,
+    1.5
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ],
+   "baseColor": [
+    0.75,
+    0.72,
+    0.68,
+    1
+   ]
+  }
+ ]
+}

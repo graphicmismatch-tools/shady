@@ -1,0 +1,26 @@
+\chapter*{Before you begin}
+\addcontentsline{toc}{chapter}{Before you begin}
+
+This book teaches you to make pictures with formulas. You begin with a red square. A few hundred pages later you will have built oceans, planets, meadows in the wind, a snow globe with a world inside, and the shading that modern games are made of, and you will understand every line of it.
+
+\subsection*{Who this is for}
+You need the math of a high school: fractions, equations, a little geometry, and a rough memory of sine and cosine. You do \emph{not} need to have programmed before, or to know vectors, matrices, calculus or physics. When we need them, we build them.
+
+If you have some experience, skip ahead. \Cref{ch04,ch07} are worth reading for everyone, and each later chapter names the ones that it builds on.
+
+\subsection*{How to read it}
+Sit at a computer. \textbf{Type the code}, run it, and change numbers until something breaks. You learn more from a broken shader that you have repaired than from ten that worked at once. Each chapter works the same way:
+
+\begin{itemize}
+  \item \textbf{Tutorials} lead to a picture, step by step. Every step runs.
+  \item Blue boxes explain \textbf{the math}. If one is too much for now, read on and come back. The code works either way.
+  \item Orange boxes warn of traps into which everyone falls once.
+  \item \textbf{Exercises} come at the end, from easy to hard. Answers are in \cref{sol}.
+\end{itemize}
+
+\subsection*{How to read the listings}
+A listing shows only what is \emph{new} compared with the step before. A function with the same name replaces the old one, and everything else stays. Comments such as \code{// ---- Params ----} tell where the next lines belong in the file: new parameters into the block \code{Params}, textures below the first texture, functions above \code{ShadeFragment}. If you get lost, open the finished shader in the folder \code{projects}.
+
+\subsection*{What you need}
+Shady is free, and runs on Windows, macOS and Linux. Any computer from the last ten years with a graphics chip will do. If it gets slow in the later chapters, make the window smaller.
+ The code printed next to a picture is what made it. Nothing was retouched.

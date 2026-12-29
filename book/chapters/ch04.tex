@@ -1,0 +1,428 @@
+\bookchapter{ch04}{Shapes from distance}
+
+How does a pixel know that it is inside a circle? With a theorem that is 2500 years old. This chapter builds everything on one idea: a function that answers ``how far is it to the edge?''. With it you can draw shapes, give them outlines, glows and shadows, melt them together, and later, in \cref{ch26}, build entire three-dimensional worlds.
+
+\section{Pythagoras draws a circle}
+
+A circle is the set of all points that have the same distance from its center. So we need the distance between two points.
+
+\begin{maths}{distance}
+Go from the center $\vv c$ to the pixel $\vv p$: $d_x=p_x-c_x$ to the side and $d_y=p_y-c_y$ down. These are the two short sides of a right triangle, and the direct way is the long side. By Pythagoras
+\[ d=\sqrt{d_x^2+d_y^2}. \]
+In code: \code{length(p - c)}, or \code{distance(p, c)}.
+\end{maths}
+
+\begin{diagram}{The pixel is inside the circle if its distance $d$ from the center is less than the radius $r$.}
+\begin{tikzpicture}[scale=0.95]
+  \draw[thick,fill=accent!10] (0,0) circle (1.6);
+  \fill (0,0) circle (0.05) node[below left]{$\vv c$};
+  \coordinate (p) at (2.2,1.3); \fill (p) circle (0.05) node[right]{$\vv p$ outside: $d>r$};
+  \draw[dashed] (0,0) -- (2.2,0) node[midway,below]{$d_x$} -- (p) node[midway,right]{$d_y$};
+  \draw[vec,warm] (0,0) -- (p) node[pos=0.75,above left]{$d$};
+  \draw[vec,leaf] (0,0) -- (-1.31,0.92) node[midway,above right]{$r$};
+\end{tikzpicture}
+\end{diagram}
+
+\tutorial{A circle with a clean edge}{a disc whose edge is smooth at any size.}
+
+\step{Put the origin in the middle}
+It is easier to think with $(0,0)$ in the center. We subtract $0.5$, multiply by 2 so that the edges are at $\pm1$, and flip $y$ so that it grows upwards, as in school. The helper \code{Centered} does this from now on.
+
+%! dist from=canvas
+\begin{slang}[unbreakable]{The distance from the center, shown as brightness}
+// uv with (0, 0) in the middle, x and y from -1 to 1, y up.
+float2 Centered(float2 uv)
+{
+    return float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 p = Centered(s.uv);
+    float d = length(p);
+    return float4(d, d, d, 1.0);
+}
+\end{slang}
+
+You see a dark center that gets brighter evenly in all directions. Imagine it as a landscape: a cone standing on its tip. A circle is a slice through this cone.
+
+\step{Cut the slice}
+
+%! disc_hard from=dist
+\begin{slang}[unbreakable]{A disc with a hard edge}
+// ---- Params ----
+float _Radius; // @param 0.6 range(0, 1)
+// ---- Functions ----
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 p = Centered(s.uv);
+    float d = length(p) - _Radius;   // negative inside, 0 on the edge, positive outside
+    float mask = 1.0 - step(0.0, d);
+    return float4(lerp(float3(0.02, 0.05, 0.12), float3(1.0, 0.6, 0.1), mask), 1.0);
+}
+\end{slang}
+
+We subtracted the radius \emph{before} asking the question. Now \code{d} is the distance to the \emph{edge} and has a sign. This is a \term{signed distance function}, or SDF. It is the most powerful tool in this book.
+
+\step{Smooth the edge}
+Move closer to the edge and you see a staircase: every pixel is either in or out. To make it smooth, pixels on the border should be partly in. We blend over the width of about one pixel. But how wide is a pixel, in our units? The GPU can tell. \code{fwidth(d)} says how much \code{d} changes from this pixel to the next.
+
+%! disc from=disc_hard
+\begin{slang}[unbreakable]{A disc with a smooth edge}
+// 1 inside, 0 outside, with an edge as wide as a pixel.
+float Fill(float d)
+{
+    float pixel = fwidth(d);
+    return 1.0 - smoothstep(-pixel, pixel, d);
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 p = Centered(s.uv);
+    float d = length(p) - _Radius;
+    return float4(lerp(float3(0.02, 0.05, 0.12), float3(1.0, 0.6, 0.1), Fill(d)), 1.0);
+}
+\end{slang}
+\shots[0.28]{dist,disc_hard,disc}{The distance, a hard cut through it, and a cut that is one pixel soft.}
+
+\begin{note}[How can a pixel know about its neighbor?]
+In \cref{ch01} we said that it cannot. There is one exception. GPUs always work on little blocks of $2\times2$ pixels, all executing the same line at the same time. \code{ddx(d)} is the difference of \code{d} between the left and right pixel of the block, \code{ddy(d)} between the top and bottom one, and \code{fwidth(d)} is $|\code{ddx}|+|\code{ddy}|$. They work only in the fragment and post stages, for this reason.
+\end{note}
+
+\section{What distance is good for}
+
+With a mask you can fill. With a distance you can do much more, because every pixel knows not only \emph{if} it is outside but \emph{by how much}.
+
+%! effects from=disc
+\begin{slang}[unbreakable]{Four effects from one distance}
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 p = Centered(s.uv);
+    float d = length(p) - 0.45;
+    float3 color = float3(0.02, 0.05, 0.12);
+
+    // glow: fades with distance
+    color += float3(0.9, 0.3, 0.1) * exp(-max(d, 0.0) * 6.0) * 0.6;
+    color = lerp(color, float3(1.0, 0.6, 0.1), Fill(d));               // fill
+    color = lerp(color, float3(0.4, 0.1, 0.02), Fill(abs(d + 0.08) - 0.015)); // a ring inside
+    color = lerp(color, float3(1.0, 1.0, 1.0), Fill(abs(d) - 0.02));   // outline
+    return float4(color, 1.0);
+}
+\end{slang}
+
+\begin{itemize}
+  \item \textbf{Outline:} \code{abs(d)} is the distance to the edge without a sign, so \code{abs(d) - 0.02} is negative within $0.02$ of the edge, on both sides. A ring!
+  \item \textbf{Ring inside:} \code{d + 0.08} moves the edge inwards by $0.08$.
+  \item \textbf{Glow:} \code{exp(-k * d)} is 1 at the edge and falls off smoothly, but never quite reaches 0.
+\end{itemize}
+
+%! rings from=disc
+\begin{slang}[unbreakable]{The distance field itself}
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float d = length(Centered(s.uv)) - 0.45;
+    float3 color = d > 0.0 ? float3(0.9, 0.55, 0.25) : float3(0.35, 0.6, 0.95);
+    color *= 0.75 + 0.25 * cos(d * 80.0);            // lines of equal distance
+    color *= 1.0 - exp(-12.0 * abs(d));              // darker near the edge
+    color = lerp(color, float3(1.0, 1.0, 1.0), Fill(abs(d) - 0.01));
+    return float4(color, 1.0);
+}
+\end{slang}
+\shots[0.3]{effects,rings}{Left: glow, fill, ring and outline. Right: a way to look at a distance field, used from here on. Orange is outside, blue is inside, and the lines are equally far apart.}
+
+\code{condition ? a : b} is a short form of \code{if}: it is \code{a} when the condition holds, else \code{b}.
+
+\section{A small collection of shapes}
+
+\subsection*{Box}
+
+\begin{maths}{distance to a box}
+A box with its center at the origin has the half-width $b_x$ and half-height $b_y$. All four quarters look the same, so we fold everything into one with the absolute value: $\vv q=(|p_x|,|p_y|)-\vv b$. Now there are three cases:
+\begin{itemize}
+  \item Both $q_x$ and $q_y$ are positive: we are beyond the corner. The distance is $\sqrt{q_x^2+q_y^2}$.
+  \item Only one is positive: we are beside an edge, and that one is the distance.
+  \item Both are negative: we are inside. The nearest edge is the larger of the two, $\max(q_x,q_y)$.
+\end{itemize}
+One formula covers them all: $\;\bigl|\max(\vv q,0)\bigr|+\min\bigl(\max(q_x,q_y),\,0\bigr)$.
+\end{maths}
+
+\begin{diagram}{Folding with \texttt{abs} leaves one quarter to think about.}
+\begin{tikzpicture}[scale=1.15]
+  \fill[accent!12] (0,0) rectangle (2,1.2);
+  \draw[thick] (0,1.2) -- (2,1.2) -- (2,0);
+  \draw[->,ink!60] (0,0)--(3.6,0) node[right]{$|p_x|$}; \draw[->,ink!60] (0,0)--(0,2.3) node[above]{$|p_y|$};
+  \draw[dashed,ink!40] (2,1.2)--(3.4,1.2) (2,1.2)--(2,2.2);
+  \fill[warm] (3,1.9) circle(0.05); \draw[vec,warm] (2,1.2)--(3,1.9) node[midway,above left,font=\small]{corner};
+  \fill[leaf] (3,0.5) circle(0.05); \draw[vec,leaf] (2,0.5)--(3,0.5) node[midway,above,font=\small]{edge};
+  \fill[plum] (1.1,0.8) circle(0.05); \draw[vec,plum] (1.1,0.8)--(1.1,1.2) node[midway,left,font=\small]{inside};
+  \node[below] at (2,0) {$b_x$}; \node[left] at (0,1.2) {$b_y$};
+\end{tikzpicture}
+\end{diagram}
+
+\subsection*{Line segment}
+
+\begin{maths}{distance to a line from $\vv a$ to $\vv b$}
+Which point on the line is nearest to $\vv p$? Walk from $\vv a$ in the direction of $\vv b$ by the fraction
+\[ t=\frac{(\vv p-\vv a)\cdot(\vv b-\vv a)}{(\vv b-\vv a)\cdot(\vv b-\vv a)}. \]
+The dot product $\cdot$ measures how far one arrow reaches along another. We derive it in \cref{ch10}; for now, take it as given. Below 0 we would leave the segment at $\vv a$ and above 1 at $\vv b$, so clamp $t$ to $[0,1]$. The distance is then $|\vv p-(\vv a+t(\vv b-\vv a))|$.
+\end{maths}
+
+Here they are, together with two free gifts. Subtracting a number from a distance makes every shape larger and \emph{rounds its corners}, since the points at distance $r$ from a corner form an arc.
+
+%! shapes from=rings
+\begin{slang}{A collection of distance functions}
+float CircleDistance(float2 p, float radius)
+{
+    return length(p) - radius;
+}
+
+// A box from -halfSize to halfSize.
+float BoxDistance(float2 p, float2 halfSize)
+{
+    float2 q = abs(p) - halfSize;
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);
+}
+
+float RoundBoxDistance(float2 p, float2 halfSize, float radius)
+{
+    return BoxDistance(p, halfSize - radius) - radius;
+}
+
+// A line from a to b. Subtract its thickness to get a round stick.
+float SegmentDistance(float2 p, float2 a, float2 b)
+{
+    float2 along = b - a;
+    float t = saturate(dot(p - a, along) / dot(along, along));
+    return length(p - a - along * t);
+}
+
+// Colors for looking at a distance field.
+float3 FieldColor(float d)
+{
+    float3 color = d > 0.0 ? float3(0.9, 0.55, 0.25) : float3(0.35, 0.6, 0.95);
+    color *= 0.75 + 0.25 * cos(d * 80.0);
+    color *= 1.0 - exp(-12.0 * abs(d));
+    return lerp(color, float3(1.0, 1.0, 1.0), Fill(abs(d) - 0.01));
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float d = BoxDistance(Centered(s.uv), float2(0.55, 0.35));
+    return float4(FieldColor(d), 1.0);
+}
+\end{slang}
+
+%! shape_round from=shapes
+\begin{slang}[unbreakable]{Rounded box: change one line}
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float d = RoundBoxDistance(Centered(s.uv), float2(0.6, 0.4), 0.2);
+    return float4(FieldColor(d), 1.0);
+}
+\end{slang}
+
+%! shape_line from=shapes
+\begin{slang}[unbreakable]{Segment}
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float d = SegmentDistance(Centered(s.uv), float2(-0.5, -0.4), float2(0.5, 0.3)) - 0.12;
+    return float4(FieldColor(d), 1.0);
+}
+\end{slang}
+\shots[0.28]{shapes,shape_round,shape_line}{Box, rounded box and a thick line segment. Outside a box, lines of equal distance are round at the corners.}
+
+\section{Combining shapes}
+
+\begin{center}\small
+\begin{tabular}{lll}
+\toprule
+\textbf{Union} & \code{min(a, b)} & Whichever edge is nearer\\
+\textbf{Intersection} & \code{max(a, b)} & Inside only if inside both\\
+\textbf{Subtraction} & \code{max(a, -b)} & Inside $a$ and outside $b$\\
+\textbf{Smooth union} & see below & They melt together\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Changing the sign of a distance swaps inside and outside. That is why subtraction is an intersection with $-b$.
+
+%! op_union from=shapes
+\begin{slang}[unbreakable]{Union}
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 p = Centered(s.uv);
+    float a = CircleDistance(p - float2(-0.25, 0.1), 0.4);
+    float b = BoxDistance(p - float2(0.3, -0.15), float2(0.35, 0.3));
+    return float4(FieldColor(min(a, b)), 1.0);
+}
+\end{slang}
+
+To \emph{move} a shape, we subtract its position from \code{p}. A pixel at the center of the circle then becomes $(0,0)$, which is where the circle function expects the center. You move the paper, not the pen.
+
+%! op_subtract from=op_union
+\begin{slang}[unbreakable]{Subtraction}
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 p = Centered(s.uv);
+    float a = CircleDistance(p - float2(-0.25, 0.1), 0.4);
+    float b = BoxDistance(p - float2(0.3, -0.15), float2(0.35, 0.3));
+    return float4(FieldColor(max(a, -b)), 1.0);
+}
+\end{slang}
+
+\begin{maths}{a minimum without a crease}
+$\min(a,b)$ has a sharp crease where $a=b$. A smooth version should equal the minimum when $a$ and $b$ are far apart, and dip a little below it when they are close, which fills in the crease like glue. Let $k$ be how close is ``close'', and
+\[ h=\frac{\max(k-|a-b|,\,0)}{k},\qquad \operatorname{smin}(a,b)=\min(a,b)-\frac{h^2 k}{4}. \]
+When $|a-b|\ge k$, $h$ is 0 and nothing changes. When $a=b$, $h=1$ and the result is lowered by $k/4$. The square makes it start gently.
+\end{maths}
+
+%! op_smooth from=op_union
+\begin{slang}[unbreakable]{Smooth union}
+// ---- Params ----
+float _Melt; // @param 0.35 range(0.01, 1)
+// ---- Functions ----
+float SmoothMin(float a, float b, float k)
+{
+    float h = max(k - abs(a - b), 0.0) / k;
+    return min(a, b) - h * h * k * 0.25;
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 p = Centered(s.uv);
+    float a = CircleDistance(p - float2(-0.25, 0.1), 0.4);
+    float b = BoxDistance(p - float2(0.3, -0.15), float2(0.35, 0.3));
+    return float4(FieldColor(SmoothMin(a, b, _Melt)), 1.0);
+}
+\end{slang}
+\shots[0.28]{op_union,op_subtract,op_smooth}{Union, subtraction and smooth union of the same two shapes.}
+
+\tutorial{A face with feelings}{a face made of circles and lines that blinks and smiles.}
+
+\step{Head and eyes}
+We draw from back to front. Each part is a distance, a \code{Fill}, and a \code{lerp}.
+
+%! face1 from=op_smooth
+\begin{slang}[unbreakable]{Head and eyes}
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 p = Centered(s.uv);
+    float3 color = float3(0.25, 0.55, 0.75);
+    float3 dark = float3(0.06, 0.03, 0.02);
+
+    color = lerp(color, float3(1.0, 0.7, 0.12), Fill(CircleDistance(p, 0.8)));
+
+    float2 q = float2(abs(p.x), p.y);  // mirror: draw one eye, get two
+    color = lerp(color, dark, Fill(CircleDistance(q - float2(0.28, 0.22), 0.1)));
+    return float4(color, 1.0);
+}
+\end{slang}
+
+The \code{abs} trick folds the plane like a sheet of paper, so that everything on the right also appears on the left.
+
+\step{A smile}
+A smile is an arc. Bend the coordinates instead of the shape: a straight line is easy, and if we lift each pixel by an amount that grows with $x^2$ before measuring, the line becomes a parabola.
+
+%! face2 from=face1
+\begin{slang}[unbreakable]{A mouth that bends}
+// ---- Params ----
+float _Mood; // @param 0.8 range(-1, 1)
+// ---- Functions ----
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 p = Centered(s.uv);
+    float3 color = float3(0.25, 0.55, 0.75);
+    float3 dark = float3(0.06, 0.03, 0.02);
+
+    color = lerp(color, float3(1.0, 0.7, 0.12), Fill(CircleDistance(p, 0.8)));
+
+    float2 q = float2(abs(p.x), p.y);
+    color = lerp(color, dark, Fill(CircleDistance(q - float2(0.28, 0.22), 0.1)));
+
+    float2 m = p - float2(0.0, -0.3 - 0.1 * _Mood);
+    m.y -= m.x * m.x * _Mood * 1.2;                              // bend
+    color = lerp(color, dark, Fill(SegmentDistance(m, float2(-0.38, 0.0), float2(0.38, 0.0)) - 0.045));
+    return float4(color, 1.0);
+}
+\end{slang}
+
+Drag \code{_Mood} below zero to make it sad.
+
+\step{Bring it to life}
+A blink is short and rare. Take \code{frac(time * 0.3)}, a value that runs from 0 to 1 about every three seconds, and close the eyes only near the end. To close an eye, scale its $y$: a circle that is measured with a stretched ruler becomes flat. A glint in the eye and a soft shade at the rim of the head add depth.
+
+%! face3 from=face2 time=0.5
+\begin{slang}[unbreakable]{Blinking, glints and shading}
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 p = Centered(s.uv);
+    float3 color = float3(0.25, 0.55, 0.75);
+    float3 dark = float3(0.06, 0.03, 0.02);
+
+    float head = CircleDistance(p, 0.8);
+    float3 skin = lerp(float3(1.0, 0.7, 0.12), float3(0.8, 0.3, 0.05), smoothstep(-0.35, 0.05, head - p.y * 0.12));
+    color = lerp(color, skin, Fill(head));
+
+    float blink = smoothstep(0.94, 0.97, frac(time * 0.3)) * (1.0 - smoothstep(0.97, 1.0, frac(time * 0.3)));
+    float2 q = float2(abs(p.x), p.y) - float2(0.28, 0.22);
+    float eye = Fill(CircleDistance(q * float2(1.0, 1.0 + 12.0 * blink), 0.11));
+    color = lerp(color, dark, eye);
+    float2 glint = p - float2(p.x > 0.0 ? 0.31 : -0.25, 0.26);
+    color = lerp(color, float3(1.0, 1.0, 1.0), Fill(CircleDistance(glint, 0.03)) * (1.0 - blink));
+
+    float2 m = p - float2(0.0, -0.3 - 0.1 * _Mood);
+    m.y -= m.x * m.x * _Mood * 1.2;
+    color = lerp(color, dark, Fill(SegmentDistance(m, float2(-0.38, 0.0), float2(0.38, 0.0)) - 0.045));
+    return float4(color, 1.0);
+}
+\end{slang}
+%= face_sad from=face3 p._Mood=-0.7
+\shots[0.28]{face1,face3,face_sad}{Head and eyes, the finished face, and \code{_Mood} at $-0.7$.}
+
+\tutorial{A lava lamp}{blobs that drift and melt into each other.}
+
+\step{Several circles in a loop}
+A \code{for} loop repeats lines of code. \code{for (int i = 0; i < 6; i++)} means: start at $i=0$, go on while $i<6$, add 1 after each round. Each blob gets its own path from its number.
+
+%! lava from=op_smooth time=3 p._Melt=0.3
+\begin{slang}[unbreakable]{A lava lamp}
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 p = Centered(s.uv);
+    float d = p.y + 0.95;                                        // the pool at the bottom
+    for (int i = 0; i < 6; i++)
+    {
+        float n = float(i);
+        float2 center = float2(0.45 * sin(time * 0.31 + n * 2.1), 0.9 * sin(time * (0.2 + 0.05 * n) + n * 1.7));
+        d = SmoothMin(d, CircleDistance(p - center, 0.14 + 0.03 * n), _Melt);
+    }
+    float3 back = lerp(float3(0.12, 0.02, 0.2), float3(0.02, 0.01, 0.06), s.uv.y);
+    back += float3(0.5, 0.1, 0.05) * exp(-max(d, 0.0) * 5.0) * 0.5;  // light in the liquid
+    // hotter inside
+    float3 wax = lerp(float3(1.0, 0.25, 0.05), float3(1.0, 0.7, 0.2), saturate(-d * 4.0));
+    return float4(lerp(back, wax, Fill(d)), 1.0);
+}
+\end{slang}
+\shot[0.42]{lava}{Six circles and one straight line, joined by \code{SmoothMin}.}
+
+\code{float(i)} turns the whole number into one with a decimal point, so that we can calculate with it. The numbers $2.1$ and $1.7$ have no deeper meaning. They only make sure that the blobs do not move in step.
+
+\begin{pitfall}[Loops cost time]
+The body runs six times for \emph{every pixel}. Six is nothing, 600 is a lot. A loop without an end hangs the graphics driver, so always give it a fixed upper limit.
+\end{pitfall}
+
+\begin{recap}
+  \item The distance to an edge, negative inside, is worth more than a mask. Fill, outline, glow and rounding all come from it.
+  \item \code{fwidth} says how much a value changes from pixel to pixel. Use it for edges that are smooth at any size.
+  \item \code{min} joins, \code{max} intersects, \code{max(a, -b)} cuts out, and \code{SmoothMin} melts.
+  \item To move, bend or mirror a shape, change the coordinates before you measure.
+\end{recap}
+
+\begin{exercises}
+  \item Draw a crescent moon with two circles.
+  \item Draw a target with five rings, using a single \code{frac}.
+  \item Draw a plus sign with rounded ends, first from two boxes and then with \code{abs} from one.
+  \item Give the face eyebrows that tilt with \code{_Mood}.
+  \item A drop shadow is the same shape, moved a little and blurred. Add one under a rounded box. How do you blur a distance?
+  \item Write \code{SmoothMax} using \code{SmoothMin}. Hint: how are $\max(a,b)$ and $\min(-a,-b)$ related?
+\end{exercises}

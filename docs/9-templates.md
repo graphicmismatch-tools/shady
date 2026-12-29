@@ -4,13 +4,15 @@ What a new project or shader can start from. Each one brings its own mesh, camer
 exports to Unity, Unreal and Godot like any other shader.
 
 - New project: `Ctrl+P`, then choose one in *Start from*.
-- New shader in the open project: **+** next to the tabs, or *File > New Shader in Project*.
+- New shader in the open project: **+** next to the tabs, or *File > New Shader in Project*. *Copy of the open
+  shader* there starts from the code, values and mesh you are looking at.
 - [AI tools](8-mcp.md): the `template` argument of `create_project` and `add_shader`.
 
 | Template | What it is |
 |----------|------------|
 | Example | A wave of 1000 cubes that shows every stage. |
 | Blank | Only the functions every shader needs. They do nothing yet. |
+| Canvas | A flat square that faces you, for 2D patterns, logos and effects. |
 | Unlit texture | A texture and a color that ignore light, with tiling and scrolling. |
 | PBR | A physically based material, lit by the engine: color, normal, roughness, metallic, occlusion and emission maps. |
 | Toon | Cartoon shading: flat bands of light, a hard highlight and a bright rim. |

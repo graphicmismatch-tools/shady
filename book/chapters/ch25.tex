@@ -1,0 +1,394 @@
+\bookchapter{ch25}{The finished image: neighbors}
+
+Blur, sharpness, glow, outlines, oil paint: all these effects need to look at more than one pixel. We ask \code{SceneColor} several times, at slightly different places, and combine the answers.
+
+\section{Blur}
+
+\begin{maths}{convolution}
+A \term{kernel} is a small table of weights. Place it over a pixel, multiply each neighbor by its weight, and add up. If the weights sum to 1, the brightness is unchanged.
+
+For a blur, near neighbors should count more than far ones. The best curve is the \term{Gaussian} $e^{-x^2/2\sigma^2}$, the bell curve from statistics, with $\sigma$ as the width of the blur.
+\end{maths}
+
+\begin{pitfall}[Count your samples]
+A kernel with $15\times15$ samples reads 225 texels, for each of two million pixels. Real programs blur in two passes, first only horizontally and then only vertically, with $15+15=30$ samples. This works for the Gaussian because $e^{-(x^2+y^2)}=e^{-x^2}e^{-y^2}$. Shady has one pass, so we take fewer samples and place them cleverly.
+\end{pitfall}
+
+\tutorial{Glow, focus and rays}{one set of samples, three famous effects.}
+
+\step{Samples on a spiral}
+The golden angle spreads points evenly on a disc (\cref{ch21}). With 48 of them, we get a smooth, round blur. Every blur in this chapter uses this loop.
+
+%! blur from=ch22/bounce size=800x600
+\begin{slang}[unbreakable]{Blur}
+// ---- Params ----
+float _Radius; // @param 12.0 range(0, 60)
+// ---- Functions ----
+float3 PostProcess(float2 uv, float2 texel, float time)
+{
+    float3 sum = float3(0.0, 0.0, 0.0);
+    float total = 0.0;
+    for (int i = 0; i < 48; i++)
+    {
+        float r = sqrt((float(i) + 0.5) / 48.0);
+        float a = float(i) * 2.39996;
+        float weight = exp(-r * r * 2.0);
+        sum += SceneColor(uv + float2(cos(a), sin(a)) * r * _Radius * texel) * weight;
+        total += weight;
+    }
+    return sum / total;
+}
+\end{slang}
+
+\step{Bloom}
+Very bright light spills over in the eye and in the lens. Blur \emph{only} what is brighter than a threshold, and add it to the image. For a large and soft glow, let the samples get sparser towards the outside.
+
+%! bloom from=ch21/city
+\begin{slang}[unbreakable]{Bloom}
+// ---- Params ----
+float _Glow;      // @param 1.6 range(0, 5)
+float _Threshold; // @param 0.25 range(0, 2)
+// ---- Functions ----
+float3 PostProcess(float2 uv, float2 texel, float time)
+{
+    float3 sum = float3(0.0, 0.0, 0.0);
+    float shift = frac(52.9829189 * frac(dot(floor(uv / texel), float2(0.06711056, 0.00583715)))) * 6.2832;
+    for (int i = 0; i < 64; i++)
+    {
+        float r = (float(i) + 0.5) / 64.0;
+        float a = float(i) * 2.39996 + shift;  // a turned spiral for each pixel
+        float2 way = float2(cos(a) * texel.x, sin(a) * texel.y) / texel.y * 0.09 * r;
+        float3 light = SceneColor(uv + way);
+        sum += light * smoothstep(_Threshold, _Threshold * 2.0, max(light.r, max(light.g, light.b))) * exp(-r * 3.0);
+    }
+    return SceneColor(uv) + sum / 20.0 * _Glow;
+}
+\end{slang}
+
+Turning the spiral by a different angle at each pixel replaces visible rings by fine noise, which the eye forgives.
+
+\step{Depth of field}
+A lens is sharp at one distance only. A point at another distance becomes a disc, the \term{circle of confusion}, and it grows with the distance from the focus. So we take the depth, and calculate the radius of the blur from it. One problem: a sharp object in front must not smear into the blurred background. So a neighbor only counts if it is blurred enough itself to reach us, or if it is behind.
+
+%! dof from=ch22/bounce cam=0.6,0.12,2.4
+\begin{slang}{Depth of field}
+// ---- Params ----
+float _Focus;    // @param 1.9 range(0.5, 8)
+float _Aperture; // @param 30.0 range(0, 100)
+// ---- Functions ----
+float BlurAt(float depth)                                                   // radius in pixels
+{
+    return min(abs(1.0 / _Focus - 1.0 / depth) * _Aperture * 2.0, 26.0);
+}
+
+float3 PostProcess(float2 uv, float2 texel, float time)
+{
+    float here = SceneDepth(uv);
+    float3 sum = SceneColor(uv);
+    float total = 1.0;
+    for (int i = 0; i < 80; i++)
+    {
+        float r = sqrt((float(i) + 0.5) / 80.0) * 26.0;
+        float a = float(i) * 2.39996;
+        float2 place = uv + float2(cos(a), sin(a)) * r * texel;
+        float depth = SceneDepth(place);
+        float reach = BlurAt(depth);
+        if (depth > here)
+            reach = min(reach, BlurAt(here));  // the background stays behind
+        float weight = smoothstep(r - 1.5, r + 1.5, reach);
+        sum += SceneColor(place) * weight;
+        total += weight;
+    }
+    return sum / total;
+}
+\end{slang}
+
+\step{Rays}
+Walk from each pixel in a straight line to the light source and sum up what is bright on the way. Where something blocks the view, light is missing, and shafts appear.
+
+%! rays from=ch20/star
+\begin{slang}[unbreakable]{Light shafts}
+// ---- Params ----
+float2 _Center;  // @param 0.5, 0.5
+float _Strength; // @param 0.3 range(0, 3)
+// ---- Functions ----
+float3 PostProcess(float2 uv, float2 texel, float time)
+{
+    float3 sum = float3(0.0, 0.0, 0.0);
+    float weight = 1.0;
+    float start = frac(sin(dot(uv, float2(12.9898, 78.233))) * 43758.5453);
+    for (int i = 0; i < 48; i++)
+    {
+        float2 place = lerp(uv, _Center, (float(i) + start) / 48.0 * 0.9);
+        float3 light = SceneColor(place);
+        sum += light * light * weight;
+        weight *= 0.965;
+    }
+    return SceneColor(uv) + sum / 30.0 * _Strength;
+}
+\end{slang}
+\shots[0.36]{blur,bloom}{A plain blur, and bloom on the city.}
+\shots[0.36]{dof,rays}{Depth of field with the focus in front, and light shafts from a star.}
+
+\section{Edges}
+
+\begin{maths}{the Sobel filter}
+An edge is where the brightness changes quickly. Slopes are differences, so subtract the left neighbor from the right one. Averaging three rows makes it less sensitive to noise:
+\[ G_x=\begin{pmatrix}-1&0&1\\-2&0&2\\-1&0&1\end{pmatrix},\qquad G_y=\begin{pmatrix}-1&-2&-1\\0&0&0\\1&2&1\end{pmatrix},\qquad \text{edge}=\sqrt{G_x^2+G_y^2}. \]
+\end{maths}
+
+\tutorial{From photo to drawing}{edges of color and depth, then a comic.}
+
+\step{Edges in the brightness}
+
+%! sobel from=ch20/land3 ss=1
+\begin{slang}[unbreakable]{Sobel}
+float GrayAt(float2 uv)
+{
+    return pow(saturate(dot(SceneColor(uv), float3(0.2126, 0.7152, 0.0722))), 0.4545);
+}
+
+float3 PostProcess(float2 uv, float2 texel, float time)
+{
+    float2 gradient = float2(0.0, 0.0);
+    for (int y = -1; y <= 1; y++)
+    {
+        for (int x = -1; x <= 1; x++)
+        {
+            float2 o = float2(float(x), float(y));
+            float gray = GrayAt(uv + o * texel);
+            gradient.x += o.x * (2.0 - abs(o.y)) * gray;  // the tables above, as a formula
+            gradient.y += o.y * (2.0 - abs(o.x)) * gray;
+        }
+    }
+    float ink = smoothstep(0.1, 0.8, length(gradient));
+    return lerp(float3(0.9, 0.86, 0.76), float3(0.06, 0.05, 0.1), ink);
+}
+\end{slang}
+
+\step{Edges in the depth}
+Colors have edges where nobody would draw a line, such as at a shadow. The depth only jumps at the border of an object. But a floor that we see at a flat angle also changes its depth quickly from pixel to pixel. The change is \emph{even} there. So we do not look at the slope, but at the \emph{change of the slope}: left plus right minus twice the middle. For a flat surface, $1/\text{depth}$ is perfectly even on the screen, so its result is exactly 0.
+
+\step{Comic}
+Outlines from the depth, few steps of brightness, and dots in the shadows, all in screen space.
+
+%! comic from=ch22/bounce cam=0.6,0.2,3.0 size=800x600
+\begin{slang}[unbreakable]{Comic}
+// ---- Params ----
+float _Line; // @param 2.5 range(0.5, 6)
+float _Dots; // @param 9.0 range(3, 30)
+// ---- Functions ----
+float3 PostProcess(float2 uv, float2 texel, float time)
+{
+    float2 o = texel * _Line;
+    float center = 1.0 / SceneDepth(uv);
+    float bend = abs(1.0 / SceneDepth(uv + float2(o.x, 0.0)) + 1.0 / SceneDepth(uv - float2(o.x, 0.0)) - 2.0 * center);
+    bend += abs(1.0 / SceneDepth(uv + float2(0.0, o.y)) + 1.0 / SceneDepth(uv - float2(0.0, o.y)) - 2.0 * center);
+    float ink = smoothstep(0.004, 0.012, bend);
+
+    float3 color = pow(saturate(SceneColor(uv)), float3(0.4545, 0.4545, 0.4545));
+    float gray = dot(color, float3(0.3, 0.6, 0.1));
+    float2 p = uv / texel / _Dots;
+    // printers turn the screen by 45 degrees
+    p = float2(p.x * 0.7071 - p.y * 0.7071, p.x * 0.7071 + p.y * 0.7071);
+    float dot_ = length(frac(p) - 0.5);
+    float shade = smoothstep(0.02, -0.02, dot_ - sqrt(saturate(0.75 - gray)) * 0.62);
+    color = floor(color * 4.0 + 0.5) / 4.0 + 0.08;
+    color *= 1.0 - shade * 0.45;
+    return pow(saturate(lerp(color, float3(0.03, 0.02, 0.06), ink)), float3(2.2, 2.2, 2.2));
+}
+\end{slang}
+
+\section{Painting}
+
+\tutorial{Oil paint}{the Kuwahara filter.}
+
+\step{Which side do I belong to?}
+A blur destroys edges. In 1976, Michiyoshi Kuwahara had an idea to avoid this in medical images. Look at four squares around the pixel: upper left, upper right, lower left, lower right. For each one, calculate the mean color and how much the colors vary. Then take the mean of the \emph{calmest} square. Next to an edge, that is the square which does not cross it. Areas become smooth, edges stay sharp, and it looks as if done with a brush.
+
+\begin{maths}{variance}
+How much do numbers vary? The mean of their squared distances from the mean is the \term{variance}. It can be calculated in a single loop, since multiplying out gives
+\[ \overline{(x-\bar x)^2}=\overline{x^2}-\bar x^2, \]
+the mean of the squares minus the square of the mean.
+\end{maths}
+
+%! oil from=ch23/meadow2 ss=1 size=800x600
+\begin{slang}{Kuwahara filter}
+float3 PostProcess(float2 uv, float2 texel, float time)
+{
+    float3 best = float3(0.0, 0.0, 0.0);
+    float calmest = 1000.0;
+    for (int side = 0; side < 4; side++)
+    {
+        float2 corner = float2(side == 0 || side == 2 ? -1.0 : 1.0, side < 2 ? -1.0 : 1.0);
+        float3 sum = float3(0.0, 0.0, 0.0);
+        float3 squares = float3(0.0, 0.0, 0.0);
+        for (int y = 0; y <= 4; y++)
+        {
+            for (int x = 0; x <= 4; x++)
+            {
+                float3 color = SceneColor(uv + corner * float2(float(x), float(y)) * texel);
+                sum += color;
+                squares += color * color;
+            }
+        }
+        float3 mean = sum / 25.0;
+        float3 variance = abs(squares / 25.0 - mean * mean);
+        float restless = variance.r + variance.g + variance.b;
+        if (restless < calmest)
+        {
+            calmest = restless;
+            best = mean;
+        }
+    }
+    return best;
+}
+\end{slang}
+\shots[0.31]{sobel,comic,oil}{Edges as ink, a comic, and oil paint.}
+
+\section{Old screens}
+
+\tutorial{A tube television}{curved glass, color fringes, scan lines and pixels.}
+
+\step{Big pixels}
+Round the coordinate, as in \cref{ch14}.
+
+\step{Curved glass}
+Push each point outwards, more so the further it is from the center: $\vv q'=\vv q\,(1+k|\vv q|^2)$. What falls outside of the image is black.
+
+\step{Color fringes and lines}
+Three electron beams never hit exactly the same place. We read red, green and blue from slightly different places. Each pixel consists of a red, a green and a blue stripe, and between the lines it is darker.
+
+%! crt from=ch20/planet2 ss=1 size=800x600
+\begin{slang}{CRT}
+// ---- Params ----
+float _Lines;  // @param 150.0 range(60, 400)
+float _Curve;  // @param 0.18 range(0, 0.5)
+// ---- Functions ----
+float3 PostProcess(float2 uv, float2 texel, float time)
+{
+    float2 q = uv - 0.5;
+    q *= 1.0 + _Curve * (dot(q, q) - 0.1);
+    float2 glass = q + 0.5;
+    float2 grid = float2(floor(_Lines * texel.y / texel.x + 0.5), _Lines);
+    float2 cell = (floor(glass * grid) + 0.5) / grid;
+
+    float fringe = 0.0025;
+    float3 color;
+    color.r = SceneColor(cell + float2(fringe, 0.0)).r;
+    color.g = SceneColor(cell).g;
+    color.b = SceneColor(cell - float2(fringe, 0.0)).b;
+
+    float2 inside = frac(glass * grid);
+    float beam = 0.35 + 0.85 * sin(inside.y * 3.1416);
+    float3 stripe = 0.6 + 0.6 * cos((inside.x - float3(0.17, 0.5, 0.83)) * 6.2832);
+    color *= beam * stripe * 1.7;
+    color *= 0.95 + 0.05 * sin(uv.y * 8.0 - time * 5.0);
+    float2 border = 0.5 - abs(q);
+    color *= smoothstep(0.0, 0.012, min(border.x, border.y));
+    return color * (1.0 - dot(q, q) * 0.8);
+}
+\end{slang}
+
+\step{A bad signal}
+In a \emph{glitch}, whole lines of the picture move. A hash of the line and the time decides which ones and how far.
+
+%! glitch from=ch21/dahlia time=2.4
+\begin{slang}{Glitch}
+// ---- Params ----
+float _Damage; // @param 0.5 range(0, 1)
+// ---- Functions ----
+float HashAt(float2 p)
+{
+    return frac(sin(dot(p, float2(12.9898, 78.233))) * 43758.5453);
+}
+
+float3 PostProcess(float2 uv, float2 texel, float time)
+{
+    float beat = floor(time * 12.0);
+    float shift = 0.0;
+    for (int i = 1; i <= 3; i++)
+    {
+        float slice = floor(uv.y * 7.0 * float(i * i));  // thick and thin slices
+        float hit = step(1.0 - 0.35 * _Damage, HashAt(float2(slice, beat + float(i))));
+        shift += hit * (HashAt(float2(slice, beat + 9.0)) - 0.5) * 0.16;
+    }
+    float split = 0.004 + abs(shift) * 0.25;
+    float3 color;
+    color.r = SceneColor(uv + float2(shift + split, 0.0)).r;
+    color.g = SceneColor(uv + float2(shift, 0.0)).g;
+    color.b = SceneColor(uv + float2(shift - split, 0.0)).b;
+    float2 block = floor(uv * float2(24.0, 14.0));
+    if (HashAt(block + beat) > 1.0 - 0.05 * _Damage)
+        color = color.bgr + float3(0.05, 0.1, 0.2);
+    return color;
+}
+\end{slang}
+
+\section{Rain on the window}
+
+\tutorial{Looking out on a wet day}{drops that work like lenses.}
+
+\step{Drops}
+Divide the window into cells, with one drop at a random place in each, or none. Two layers of different size look less regular.
+
+\step{Each is a lens}
+A drop shows the world behind it upside down and small, as the crystal ball did in \cref{ch18}. So inside a drop, we shift the coordinate \emph{against} the offset from its center. Outside, the glass is fogged up, and we blur.
+
+%! rain from=ch20/land3 time=3
+\begin{slang}{Rain on glass}
+float2 HashAt2(float2 p)
+{
+    return frac(sin(float2(dot(p, float2(127.1, 311.7)), dot(p, float2(269.5, 183.3)))) * 43758.5453);
+}
+
+float3 DropAt(float2 p, float time)  // xy: shift, z: inside a drop?
+{
+    float2 cell = floor(p);
+    float2 random = HashAt2(cell);
+    float2 q = frac(p) - 0.5 - (random - 0.5) * 0.5;
+    float age = frac(time * 0.12 + random.x * 7.0);  // grows, then vanishes
+    float size = 0.24 * (0.4 + 0.6 * random.y) * smoothstep(0.0, 0.25, age) * smoothstep(1.0, 0.85, age);
+    q.y *= q.y < 0.0 ? 0.75 : 1.1;  // pointed at the top
+    float inside = smoothstep(size, size * 0.85, length(q));
+    return float3(-q * inside * 3.0, inside);
+}
+
+float3 PostProcess(float2 uv, float2 texel, float time)
+{
+    float2 p = float2(uv.x * texel.y / texel.x, uv.y);
+    float3 drop = DropAt(p * 5.0, time);
+    float3 small = DropAt(p * 14.0 + 3.3, time * 1.3);
+    if (drop.z < 0.01)
+        drop = small;
+
+    float3 fogged = float3(0.0, 0.0, 0.0);
+    for (int i = 0; i < 40; i++)
+    {
+        float r = sqrt((float(i) + 0.5) / 40.0) * 0.022;
+        float a = float(i) * 2.39996;
+        fogged += SceneColor(uv + float2(cos(a) * texel.x / texel.y, sin(a)) * r);
+    }
+    fogged = fogged / 40.0 * 1.5 + float3(0.012, 0.016, 0.024);
+    float3 through = SceneColor(uv + drop.xy * 0.35) * 1.6 + float3(0.03, 0.035, 0.05) * length(drop.xy);
+    return lerp(fogged, through, drop.z);
+}
+\end{slang}
+\shots[0.31]{crt,glitch,rain}{A tube television, a glitch, and rain on the window of a mountain hut.}
+
+\begin{recap}
+  \item A kernel is a weighted sum of neighbors. Blur uses a bell curve.
+  \item A golden-angle spiral gives good samples on a disc.
+  \item Bloom blurs only the bright parts. Depth of field takes the radius from the depth.
+  \item Edges: differences of the brightness, or the bend of $1/\text{depth}$.
+  \item Kuwahara: the mean of the calmest neighborhood.
+\end{recap}
+
+\begin{exercises}
+  \item Sharpen: subtract the blur from the image, and add the difference to the image. Why does it work?
+  \item Make a tilt-shift photo: sharp in a horizontal band, blurred above and below. Even real cities look like toys.
+  \item Give the oil paint a canvas texture and light on the brush strokes.
+  \item Show the image as ASCII: large pixels, each with a sign for its brightness, made of distances.
+  \item Let the drops run down the window, each leaving a trail that dries.
+  \item Combine at least three effects of the last two chapters to a look, and give it a name.
+\end{exercises}

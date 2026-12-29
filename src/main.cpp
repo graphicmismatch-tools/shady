@@ -260,7 +260,9 @@ struct App {
         added.settings.shader = path;
         if (!fs::exists(path, ec)) {
             std::string error;
-            if (!readTemplate(newShader, added.source, added.settings, error)) return note("error: " + error);
+            if (newShader.empty()) added = shaders[active]; // a copy
+            else if (!readTemplate(newShader, added.source, added.settings, error)) return note("error: " + error);
+            added.dirty = false;
             added.settings.shader = path;
             if (!write(path, added.source)) return;
         } else if (!readText(path, added.source)) {
@@ -388,7 +390,7 @@ struct App {
             updateEngine();
     }
 
-    std::string newShader = "Example"; // the template for NewShaderDialog
+    std::string newShader = "Example"; // the template for NewShaderDialog, empty for a copy of the open shader
     enum DialogKind { OpenDialog, SaveShaderDialog, SaveProjectDialog, TextureDialog, MeshDialog, FolderDialog, BridgeDialog, NewShaderDialog, AddShaderDialog };
 
     void showDialog(DialogKind kind) {
@@ -416,7 +418,7 @@ struct App {
         const std::string folder = utf8(current.parent_path());
         if (kind == OpenDialog) SDL_ShowOpenFileDialog(finish, request, window, all, 2, folder.c_str(), false);
         if (kind == AddShaderDialog) SDL_ShowOpenFileDialog(finish, request, window, shaders, 2, folder.c_str(), false);
-        if (kind == NewShaderDialog) SDL_ShowSaveFileDialog(finish, request, window, shaders, 2, utf8(current.parent_path() / (exportName(newShader) + ".slang")).c_str());
+        if (kind == NewShaderDialog) SDL_ShowSaveFileDialog(finish, request, window, shaders, 2, utf8(current.parent_path() / ((newShader.empty() ? utf8(file.stem()) + "_2" : exportName(newShader)) + ".slang")).c_str());
         if (kind == SaveShaderDialog) SDL_ShowSaveFileDialog(finish, request, window, shaders, 2, utf8(file).c_str());
         if (kind == SaveProjectDialog) {
             // Suggest the user's own folder rather than the one Shady is installed in.
@@ -602,6 +604,12 @@ struct App {
 
     void drawNewShader(const char* label) {
         if (!ImGui::BeginMenu(label, !projectFile.empty())) return;
+        if (ImGui::MenuItem("Copy of the open shader...")) {
+            newShader.clear();
+            showDialog(NewShaderDialog);
+        }
+        ImGui::SetItemTooltip("The next step of the same thing: same code, values, mesh and camera.");
+        ImGui::Separator();
         static const std::vector<Template> all = templates();
         for (const Template& item : all) {
             if (ImGui::MenuItem((item.name + "...").c_str())) {
@@ -765,6 +773,9 @@ struct App {
         ImGui::ColorEdit3("Clear color", &scene.clearColor.r);
         if (ImGui::Button("Reset camera")) camera = {};
         ImGui::SameLine();
+        if (ImGui::Button("Front view")) camera = {0, 0, kFrontDistance};
+        ImGui::SetItemTooltip("Straight from the front. A Quad fills the height of the view.");
+        ImGui::SameLine();
         if (ImGui::Button("Restart")) { // simulations start over
             params.time = 0;
             gpu.restart();
@@ -847,7 +858,7 @@ struct App {
         case ProjectManager::Action::PickFolder: showDialog(FolderDialog); break;
         case ProjectManager::Action::Create: {
             std::string text = source;
-            Project start;
+            Project start = settings();
             if (!projects.start.empty() && !readTemplate(projects.start, text, start, projects.error)) break;
             const fs::path created = createProject(fromUtf8(projects.parent.c_str()), projects.name, text, projects.error, start);
             if (created.empty()) break;

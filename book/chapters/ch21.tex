@@ -1,0 +1,327 @@
+\bookchapter{ch21}{Crowds}
+
+One cube is boring. Ten thousand cubes that move together are a spectacle, and they cost the GPU hardly more. Drawing many copies of a mesh at once is called \term{instancing}. In this chapter you meet the third stage of the pipeline, the compute stage, which decides where each copy goes.
+
+\section{The compute stage}
+
+Before anything is drawn, Shady calls \code{ComputeInstance} once for every instance. It receives a \code{ShadyCompute} with facts about its job, and returns a \code{ShadyInstance}:
+
+\begin{center}\small
+\begin{tabularx}{\linewidth}{lX}
+\toprule
+\code{c.id} & The number of this instance, from 0. A \code{uint}, so write \code{float(c.id)} for math\\
+\code{c.count} & How many there are, the control \ui{Instances}\\
+\code{c.time}, \code{c.deltaTime}, \code{c.frame} & The time, seconds since the last frame, and the number of the frame\\
+\code{c.spread}, \code{c.extrude} & The controls \code{_InstanceSpread} and \code{_ExtrudeAmount}\\
+\midrule
+\code{positionScale} & Returned: position in \code{xyz}, size in \code{w}\\
+\code{colorExtrude} & Returned: color in \code{rgb}, and in \code{w} any number you like, which arrives as \code{v.extrude}\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+All instances run at the same time, on hundreds of cores. None can see the others. Each has only its number to work out its place. So the art is to find formulas from a \emph{number} to a \emph{place}.
+
+\tutorial{A field of cubes}{a grid of a thousand cubes with a wave running through it.}
+
+\step{From a number to a grid}
+With $n$ cubes on each side, the row is the number divided by $n$, rounded down, and the column is what is left over. (This is how you find a seat in a theater from its number.) Subtract half of the size to center the grid. Set \ui{Instances} to 1024.
+
+\step{A wave}
+The height is a sine of the distance from the middle, minus the time. The same number chooses a color.
+
+%! field from=ball mesh=Cube sub=0 inst=1024 cam=0.7,0.6,3.6 color=[1,1,1,1] time=1
+\begin{slang}[unbreakable]{A thousand cubes}
+ShadyInstance ComputeInstance(ShadyCompute c, ShadyInstance previous)
+{
+    float n = 32.0;
+    float row = floor((float(c.id) + 0.5) / n);
+    float column = float(c.id) - row * n;
+    float2 p = (float2(column, row) - (n - 1.0) * 0.5) * 0.1;
+
+    float wave = sin(length(p) * 6.0 - c.time * 3.0);
+    ShadyInstance result = previous;
+    result.positionScale = float4(p.x, wave * 0.18, p.y, 0.085);
+    result.colorExtrude = float4(lerp(float3(0.05, 0.12, 0.5), float3(1.0, 0.35, 0.2), wave * 0.5 + 0.5), 0.0);
+    return result;
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float3 normal = normalize(s.normal);
+    float light = saturate(dot(normal, normalize(float3(-0.4, 0.8, 0.5))));
+    float3 sky = lerp(float3(0.08, 0.07, 0.08), float3(0.3, 0.35, 0.45), normal.y * 0.5 + 0.5);
+    return float4(s.albedo * (light + sky), 1.0);
+}
+\end{slang}
+
+\code{s.albedo} contains the color of the instance already.
+
+\section{Spirals and balls}
+
+\begin{maths}{the sunflower}
+How does a sunflower pack its seeds so evenly? Each new seed appears in the middle, turned by a fixed angle from the last one, and pushes the older ones outwards. After $i$ seeds the disc has an area proportional to $i$, so seed number $i$ sits at the radius $r=c\sqrt i$.
+
+And the angle? With a simple fraction of a full turn, such as $\frac14$, all seeds line up in 4 rays with gaps between. We need the number that is \emph{hardest} to approximate by fractions. That is the golden ratio $\frac{1+\sqrt5}2$. The matching angle is $\pi(3-\sqrt5)\approx2.39996$, about 137.5 degrees: the \term{golden angle}, which we have used often already.
+\end{maths}
+
+\tutorial{A dahlia}{a flower of spheres from one angle.}
+
+\step{Place the seeds}
+Use the sphere with \ui{Subdivision} 0 (each is tiny) and 900 instances. Play with \code{_Angle}: change it by a hundredth and the pattern falls apart into arms.
+
+%! dahlia from=field mesh=Sphere inst=900 cam=0.5,0.85,3.0 time=2
+\begin{slang}[unbreakable]{Golden angle}
+// ---- Params ----
+float _Angle; // @param 2.39996 range(2, 3)
+// ---- Functions ----
+ShadyInstance ComputeInstance(ShadyCompute c, ShadyInstance previous)
+{
+    float i = float(c.id) + 0.5;
+    float r = sqrt(i / float(c.count));  // 0 in the middle, 1 outside
+    float a = i * _Angle + c.time * 0.1;
+    float open = 0.5 + 0.5 * sin(c.time * 0.8 - r * 2.0);
+
+    ShadyInstance result = previous;
+    result.positionScale = float4(cos(a) * r, (1.0 - r * r) * 0.35 * (0.4 + open), sin(a) * r, 0.02 + 0.055 * r);
+    float3 color = lerp(float3(1.0, 0.7, 0.05), float3(0.85, 0.04, 0.25), smoothstep(0.15, 0.55, r));
+    result.colorExtrude = float4(lerp(color, float3(0.95, 0.5, 0.75), smoothstep(0.7, 1.0, r)), 0.0);
+    return result;
+}
+\end{slang}
+%= dahlia_bad from=dahlia p._Angle=2.41
+\shots[0.31]{field,dahlia,dahlia_bad}{A grid with a wave, the golden angle, and an angle of 2.41 in place of 2.39996.}
+
+\tutorial{Point clouds with a shape}{a ball that turns into a ring, a helix and back.}
+
+\step{Points on a ball}
+Archimedes found that a slice of a ball has the same surface as the slice of the cylinder around it. So if we spread the \emph{heights} evenly from $-1$ to $1$ and turn by the golden angle, the points are even on the ball. (We used this for the golf ball in \cref{ch15}.)
+
+\step{Points on a ring and on a helix}
+A ring, or \term{torus}, takes two angles: one around the ring, one around the tube. The \term{double helix} of our DNA is a circle that climbs, with every other point on the opposite side.
+
+\step{Blend}
+All three are functions from the number to a place. A \code{lerp} between two places moves each point on a straight line from one shape to the other. If the points start one after the other, it looks like a swarm.
+
+%! shapes from=dahlia inst=1500 cam=0.6,0.35,3.0 drop=_Angle time=0.5
+\begin{slang}{Three shapes from one number}
+float3 BallPoint(float i, float count)
+{
+    float y = 1.0 - 2.0 * (i + 0.5) / count;
+    float r = sqrt(1.0 - y * y);
+    return float3(cos(i * 2.39996) * r, y, sin(i * 2.39996) * r) * 0.85;
+}
+
+float3 RingPoint(float i, float count)
+{
+    float a = i / count * 6.2832;
+    float b = i * 2.39996;
+    float r = 0.8 + 0.27 * cos(b);
+    return float3(cos(a) * r, 0.27 * sin(b), sin(a) * r);
+}
+
+float3 HelixPoint(float i, float count)
+{
+    float strand = floor(frac(i / 3.0) * 3.0 + 0.5);  // 0 and 1: the two strands, 2: the rungs
+    float t = i / count;
+    float a = t * 16.0;
+    float r = 0.4;
+    if (strand == 2.0)
+    {
+        a = floor(t * 34.0) / 34.0 * 16.0;  // rungs gather at some angles
+        t = floor(t * 34.0) / 34.0;
+        r = 0.4 * (frac(i / count * 34.0) * 2.0 - 1.0);
+    }
+    if (strand == 1.0)
+        a += 3.1416;
+    return float3(cos(a) * r, t * 2.0 - 1.0, sin(a) * r);
+}
+
+ShadyInstance ComputeInstance(ShadyCompute c, ShadyInstance previous)
+{
+    float i = float(c.id);
+    float count = float(c.count);
+    float show = frac(c.time / 12.0) * 3.0;                          // 4 seconds per shape
+    float move = smoothstep(0.55, 0.85, frac(show) + 0.1 * sin(i * 1.7));
+    float3 a = BallPoint(i, count);
+    float3 b = RingPoint(i, count);
+    float3 d = HelixPoint(i, count);
+    float3 p = show < 1.0 ? lerp(a, b, move) : (show < 2.0 ? lerp(b, d, move) : lerp(d, a, move));
+
+    float turn = c.time * 0.3;
+    p.xz = float2(p.x * cos(turn) - p.z * sin(turn), p.x * sin(turn) + p.z * cos(turn));
+    ShadyInstance result = previous;
+    result.positionScale = float4(p, 0.045);
+    result.colorExtrude = float4(0.5 + 0.5 * cos(i / count * 6.2832 + float3(0.0, 2.1, 4.2)), 0.0);
+    return result;
+}
+\end{slang}
+%= shapes_b from=shapes time=6
+%= shapes_c from=shapes time=9.5
+\shots[0.31]{shapes,shapes_b,shapes_c}{1500 balls as a ball, on the way to a helix, and arrived.}
+
+\section{Rotation and other extras}
+
+\code{positionScale} contains no rotation. We do that ourselves in \code{DisplaceVertex}. It knows the \code{id} of its instance, and one free number, \code{v.extrude}. Remember to turn the normals too.
+
+\tutorial{An asteroid belt}{two thousand tumbling rocks around a planet.}
+
+\step{A handful of random numbers}
+Each rock needs a distance, an angle, a height, a size and a speed. A hash of the \code{id} with a different second number, called the \term{salt}, gives as many random numbers as we like.
+
+The hash from \cref{ch07} multiplied fractions. For large numbers that has a flaw: the GPU may round a little differently in the vertex stage than in the fragment stage, the hash makes a huge difference out of the tiny one, and suddenly a rock has two opinions about its size. Whole numbers are never rounded. The function \code{RandomOf} works with a \code{uint}, whose 32 bits simply overflow when multiplied. That scrambles them well. \code{>>} moves the bits to the right, and \code{\^{}} flips those bits that are set in the other number. It is a \term{PCG hash} by Melissa O'Neill. Nobody derives its constants by hand; they were found by testing.
+
+\begin{pitfall}[Same question, same answer]
+If two stages have to agree about something random, use whole numbers. If you see a flicker or parts that do not fit together, suspect the hash first.
+\end{pitfall}
+
+\step{Turn each rock}
+The axis and the speed also come from the \code{id}. To turn around an arbitrary axis, there is a formula:
+
+\begin{maths}{Rodrigues' rotation}
+To turn $\vv p$ around the unit vector $\hatv a$ by the angle $\theta$, split it into the part along the axis, $(\hatv a\cdot\vv p)\,\hatv a$, which stays, and the rest, which turns in a plane. The second direction in this plane is $\hatv a\times\vv p$. As in \cref{ch06}, cosine and sine mix the two:
+\[ \vv p'=\vv p\cos\theta+(\hatv a\times\vv p)\sin\theta+\hatv a\,(\hatv a\cdot\vv p)(1-\cos\theta). \]
+\end{maths}
+
+%! belt from=ch10/carved mesh=Sphere sub=0 inst=2200 cam=0.5,0.32,3.3 color=[1,1,1,1] clear=[0.004,0.005,0.012] time=4
+\begin{slang}{Asteroid belt}
+float RandomOf(uint id, uint salt)  // 0 to 1, the same in every stage
+{
+    uint h = (id + salt * 65537u) * 747796405u + 1403630843u;
+    h = ((h >> ((h >> 28u) + 4u)) ^ h) * 277803737u;
+    h = (h >> 22u) ^ h;
+    return float(h >> 8u) / 16777216.0;
+}
+
+ShadyInstance ComputeInstance(ShadyCompute c, ShadyInstance previous)
+{
+    ShadyInstance result = previous;
+    result.positionScale = float4(0.0, 0.0, 0.0, 1.1);  // number 0 is the planet
+    result.colorExtrude = float4(0.75, 0.45, 0.25, 0.0);
+    if (c.id > 0u)
+    {
+        float r = 0.95 + 0.75 * pow(RandomOf(c.id, 1u), 0.8);
+        float speed = 0.12 / pow(r, 1.5);  // Kepler: far ones are slow
+        float a = RandomOf(c.id, 2u) * 6.2832 + c.time * speed;
+        float y = (RandomOf(c.id, 3u) - 0.5) * 0.1;
+        float size = 0.012 + 0.06 * pow(RandomOf(c.id, 4u), 5.0);      // many small, few large
+        result.positionScale = float4(cos(a) * r, y, sin(a) * r, size);
+        result.colorExtrude.rgb = lerp(float3(0.35, 0.3, 0.27), float3(0.6, 0.5, 0.4), RandomOf(c.id, 5u));
+    }
+    return result;
+}
+
+float3 TurnAround(float3 p, float3 axis, float angle)
+{
+    return p * cos(angle) + cross(axis, p) * sin(angle) + axis * dot(axis, p) * (1.0 - cos(angle));
+}
+
+float3 AxisOf(uint id)
+{
+    return normalize(float3(RandomOf(id, 6u), RandomOf(id, 7u), RandomOf(id, 8u)) - 0.5);
+}
+
+float3 DisplaceVertex(ShadyVertex v, float time)
+{
+    if (v.id == 0u)
+        return v.position;
+    // no two alike
+    float3 rock = v.position * (0.55 + 0.9 * NoiseAt3(v.position * 3.5 + float(v.id)));
+    return TurnAround(rock, AxisOf(v.id), time * (0.3 + RandomOf(v.id, 9u)));
+}
+
+float3 DisplaceNormal(ShadyVertex v, float time)
+{
+    return v.id == 0u ? v.normal : TurnAround(v.normal, AxisOf(v.id), time * (0.3 + RandomOf(v.id, 9u)));
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float3 normal = normalize(s.normal);
+    float3 sun = normalize(float3(-0.8, 0.35, 0.45));
+    float3 color = s.albedo;
+    if (s.id == 0u)
+        color *= 0.6 + 0.6 * NoiseAt3(float3(0.0, s.objectPosition.y * 22.0 + NoiseAt3(s.objectPosition * 8.0), 1.0));
+    float light = saturate(dot(normal, sun)) * 1.5 + 0.02;
+    float behind = dot(s.position, sun);  // in the shadow of the planet?
+    float off = length(s.position - sun * behind);
+    if (s.id != 0u && behind < 0.0)
+        light *= smoothstep(0.5, 0.56, off);
+    return float4(color * light, 1.0);
+}
+\end{slang}
+
+The last lines give us a real cast shadow. This works because the planet is a ball: a rock lies in the shadow if it is behind the planet, and closer to the shadow's axis than the planet's radius.
+
+\tutorial{A city at night}{buildings from cubes, with lit windows.}
+
+\step{Stretch}
+The size in \code{positionScale} is the same for all directions. For towers, we send the height as \code{extrude} and stretch in the vertex stage.
+
+%! city from=belt drop=TurnAround,AxisOf mesh=Cube inst=900 cam=0.6,0.3,2.7 clear=[0.02,0.02,0.05] time=1
+\begin{slang}{A city}
+ShadyInstance ComputeInstance(ShadyCompute c, ShadyInstance previous)
+{
+    float row = floor((float(c.id) + 0.5) / 30.0);
+    float column = float(c.id) - row * 30.0;
+    float2 p = float2(column, row) - 14.5;
+    p += floor(p / 5.0 + 0.5) * 0.6;  // wider streets now and then
+    p *= 0.14;
+    float center = exp(-dot(p, p) * 0.7);  // high-rises in the middle
+    float random = RandomOf(c.id, 1u);
+    float height = 1.0 + 7.0 * random * random * center + 2.0 * RandomOf(c.id, 2u);
+    ShadyInstance result = previous;
+    result.positionScale = float4(p.x, 0.0, p.y, 0.11);
+    result.colorExtrude = float4(1.0, 1.0, 1.0, height);
+    return result;
+}
+
+float3 DisplaceVertex(ShadyVertex v, float time)
+{
+    return float3(v.position.x, (v.position.y + 0.5) * v.extrude, v.position.z);
+}
+
+float3 DisplaceNormal(ShadyVertex v, float time)
+{
+    return v.normal;
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float3 normal = normalize(s.normal);
+    float3 color = lerp(float3(0.012, 0.014, 0.03), float3(0.05, 0.05, 0.09), saturate(normal.x * 0.5 + normal.y * 0.5));
+    if (normal.y < 0.5)
+    {
+        float along = abs(normal.x) > 0.5 ? s.objectPosition.z : s.objectPosition.x;
+        float2 q = float2((along + 0.5) * 4.0, s.position.y * 30.0);
+        float2 cell = floor(q);
+        float2 inside = abs(frac(q) - 0.5);
+        float lamp = HashOf3(float3(cell.x + normal.x * 3.0 + normal.z * 7.0, cell.y, float(s.id) * 0.37));
+        float glass = step(max(inside.x, inside.y), 0.3) * step(0.62, lamp);
+        float3 tint = lerp(float3(1.0, 0.6, 0.25), float3(0.6, 0.8, 1.0), step(0.93, lamp));
+        color += tint * glass * (0.4 + 0.9 * frac(lamp * 17.0));
+        // glow of the streets
+        color += float3(0.9, 0.35, 0.1) * exp(-s.position.y * 14.0) * 0.35;
+    }
+    color = lerp(color, float3(0.004, 0.004, 0.012), smoothstep(1.2, 3.0, length(s.position.xz)));
+    return float4(color, 1.0);
+}
+\end{slang}
+\shots[0.42]{belt,city}{Two thousand rocks with the shadow of their planet, and nine hundred buildings.}
+
+\begin{recap}
+  \item \code{ComputeInstance} turns the number of an instance into a place, a size and a color.
+  \item Rows and columns: divide and round down, then take the rest.
+  \item The golden angle spreads points on a disc and on a ball.
+  \item Random numbers per instance: a hash of the id with different salts.
+  \item For rotation and stretching, use \code{DisplaceVertex} with \code{v.id} and \code{v.extrude}.
+\end{recap}
+
+\begin{exercises}
+  \item Arrange the cubes in a circle, as a staircase that winds upwards, and as a heart.
+  \item Make an equalizer: 16 columns that jump to a beat.
+  \item Build a galaxy with four arms and 10\,000 tiny additive quads. The angle grows with the logarithm of the radius.
+  \item Let the cubes of the field turn over one after another, with a different color on the back.
+  \item Add traffic to the city: small lights that move along the streets.
+  \item Make a school of fish: each fish a stretched ball that wiggles, on a path of sines, with small differences.
+\end{exercises}

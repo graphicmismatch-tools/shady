@@ -1,0 +1,315 @@
+\bookchapter{ch22}{Things that remember: simulation}
+
+Every animation so far was a function of time. You could jump to any second and get the picture for it. A ball that bounces off a floor, a swarm that follows its leader: such things depend on what happened \emph{before}. For them the GPU needs a memory.
+
+\section{Previous and next}
+
+The second argument of \code{ComputeInstance} is that memory. \code{previous} is exactly what you returned for the same instance in the last frame. In most cases, position, size and color are not enough. Add your own members to \code{ShadyInstance}, always as \code{float4}:
+
+\begin{snippet}
+struct ShadyInstance
+{
+    float4 positionScale;
+    float4 colorExtrude;
+    float4 velocity;        // yours
+};
+\end{snippet}
+
+In the first frame, \code{previous} holds nothing useful. So the start is always: \code{if (c.frame == 0u) \{ ... \}}. The button \ui{Restart} brings you back to that point.
+
+\begin{maths}{Euler's method}
+Velocity is the change of position per second, and acceleration is the change of velocity per second. In a short time $\Delta t$ (one frame, about $\frac1{60}$ s):
+\[ \vv v_{\text{new}}=\vv v+\vv a\,\Delta t,\qquad \vv p_{\text{new}}=\vv p+\vv v_{\text{new}}\,\Delta t. \]
+This is a sum of many small straight steps in place of a smooth curve, so it has an error. It becomes smaller with smaller steps. A detail with large consequences: use the \emph{new} velocity for the position. This variant is called semi-implicit, and orbits and springs stay stable with it. With the old velocity, they gain energy out of nothing and fly apart.
+\end{maths}
+
+\tutorial{Bouncing balls}{gravity, a floor, and loss of energy.}
+
+\step{Memory}
+Use spheres, 200 instances. Add a \code{velocity} member. In frame 0, give each ball a place in the air and a sideways push.
+
+\step{Fall and bounce}
+Gravity changes the velocity, the velocity changes the position. If the ball is below the floor \emph{and} moves down, turn the vertical velocity around and keep only a part of it.
+
+%! bounce from=ch21/belt drop=TurnAround,AxisOf,DisplaceVertex,DisplaceNormal sub=1 inst=200 cam=0.6,0.3,4.2 frames=75 clear=[0.75,0.78,0.8] time=0
+\begin{slang}{Bouncing balls}
+// ---- ShadyInstance ----
+float4 velocity;
+// ---- Params ----
+float _Gravity; // @param 4.0 range(0, 20)
+float _Bounce;  // @param 0.75 range(0, 1)
+// ---- Functions ----
+float3 DisplaceVertex(ShadyVertex v, float time)
+{
+    return v.position;
+}
+
+float3 DisplaceNormal(ShadyVertex v, float time)
+{
+    return v.normal;
+}
+
+ShadyInstance ComputeInstance(ShadyCompute c, ShadyInstance previous)
+{
+    ShadyInstance result = previous;
+    if (c.frame == 0u)
+    {
+        float a = RandomOf(c.id, 1u) * 6.2832;
+        float r = sqrt(RandomOf(c.id, 2u)) * 0.7;
+        float size = 0.08 + 0.12 * RandomOf(c.id, 3u);
+        result.positionScale = float4(cos(a) * r, 0.5 + 1.2 * RandomOf(c.id, 4u), sin(a) * r, size);
+        float3 color = 0.5 + 0.45 * cos(RandomOf(c.id, 5u) * 6.2832 + float3(0.0, 2.1, 4.2));
+        result.colorExtrude = float4(color * color, 0.0);
+        result.velocity = float4(cos(a) * 0.5, 0.0, sin(a) * 0.5, 0.0);
+        return result;
+    }
+    float3 p = previous.positionScale.xyz;
+    float3 v = previous.velocity.xyz;
+    v.y -= _Gravity * c.deltaTime;
+    p += v * c.deltaTime;
+    float ground = -0.6 + previous.positionScale.w * 0.5;  // the radius of the ball
+    if (p.y < ground && v.y < 0.0)
+    {
+        p.y = ground;
+        v.y = -v.y * _Bounce;
+        v.xz *= 0.9;                                                     // friction
+    }
+    result.positionScale.xyz = p;
+    result.velocity.xyz = v;
+    return result;
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float3 normal = normalize(s.normal);
+    float3 sun = normalize(float3(-0.4, 0.8, 0.5));
+    float light = saturate(dot(normal, sun)) + 0.35 + 0.2 * normal.y;
+    float highlight = pow(saturate(dot(normal, normalize(sun + s.view))), 60.0) * 0.5;
+    return float4(s.albedo * light + highlight, 1.0);
+}
+\end{slang}
+
+\begin{pitfall}[Pause and slow computers]
+\code{c.deltaTime} is 0 while Shady is paused, so everything stands still. On a very slow frame it is large, and a fast ball can jump through a thin wall. For important simulations, limit it: \code{min(c.deltaTime, 0.03)}.
+\end{pitfall}
+
+\section{Fountains, sparks and snow}
+
+A \term{particle system} is a crowd of tiny things that are born, live and die. When one dies, we do not remove it. We give it a new life at the source. So their number stays the same forever, which is just what a GPU likes.
+
+\tutorial{A fountain of sparks}{birth, life, death and rebirth.}
+
+\step{Age}
+Store the remaining life in \code{velocity.w}. If it is used up, the spark starts again, with fresh random numbers. The salt includes the frame number, so each life is different.
+
+\step{Spread the start}
+If all were born in frame 0, they would come in bursts. So in the first frame each one gets a random remaining life, and waits invisibly with size 0.
+
+%! fountain from=bounce sub=0 inst=5000 cam=0.6,0.2,4.0 frames=200 blend=Additive cull=Back clear=[0.01,0.012,0.03] drop=_Bounce
+\begin{slang}{Fountain}
+ShadyInstance ComputeInstance(ShadyCompute c, ShadyInstance previous)
+{
+    ShadyInstance result = previous;
+    if (c.frame == 0u)
+    {
+        result.positionScale = float4(0.0, -0.9, 0.0, 0.0);
+        result.colorExtrude = float4(0.0, 0.0, 0.0, 0.0);
+        result.velocity = float4(0.0, 0.0, 0.0, RandomOf(c.id, 1u) * 2.5);
+        return result;
+    }
+    float3 p = previous.positionScale.xyz;
+    float3 v = previous.velocity.xyz;
+    float life = previous.velocity.w - c.deltaTime;
+    if (life < 0.0)                                                       // born again
+    {
+        uint salt = c.frame * 8u;
+        float a = RandomOf(c.id, salt) * 6.2832;
+        float out_ = 0.25 + 0.4 * RandomOf(c.id, salt + 1u);
+        p = float3(0.0, -0.9, 0.0);
+        v = float3(cos(a) * out_, 3.1 + 0.7 * RandomOf(c.id, salt + 2u), sin(a) * out_);
+        life = 2.5;
+        result.positionScale.w = 0.022;
+    }
+    v.y -= _Gravity * c.deltaTime;
+    p += v * c.deltaTime;
+    if (p.y < -0.9 && v.y < 0.0)
+    {
+        p.y = -0.9;
+        v = float3(v.x * 0.7, -v.y * 0.35, v.z * 0.7);
+    }
+    result.positionScale.xyz = p;
+    result.velocity = float4(v, life);
+    float heat = saturate(life / 2.5);
+    result.colorExtrude.rgb = float3(1.6, 0.7, 0.2) * heat * heat + float3(0.05, 0.1, 0.4) * (1.0 - heat);
+    return result;
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    return float4(s.albedo * 0.3, 1.0);
+}
+\end{slang}
+
+\begin{pitfall}[Why is everything white?]
+Where glowing things overlap, their light adds up, and soon every channel is at its maximum. Make single particles darker than you think, and set \ui{Cull faces} to \ui{Back}. Otherwise each ball counts twice: its front and its back.
+\end{pitfall}
+
+With the same skeleton you can make rain, snow, smoke, confetti and explosions. Only the birth, the forces and the look differ.
+
+\section{Springs}
+
+\begin{maths}{Hooke's law, with friction}
+A spring pulls back in proportion to its stretch: $a=-k\,x$. With friction that slows down in proportion to the speed: $a=-k\,x-d\,v$. For $d=0$ it swings forever, with the period $2\pi/\sqrt k$. For small $d$ the swing gets smaller and smaller. At $d=2\sqrt k$ it returns to rest as fast as possible without passing it, which is called \emph{critical damping}. Cameras and menus in games move this way.
+\end{maths}
+
+\tutorial{Jelly cubes}{a crowd of springs that follows a moving target.}
+
+\step{A target}
+Each instance has a home that moves: a ring that bobs up and down. The spring pulls it there. With a different stiffness for each instance, some lag behind.
+
+%! springs from=bounce mesh=Cube sub=0 inst=700 cam=0.6,0.55,3.4 frames=110 drop=_Gravity,_Bounce clear=[0.12,0.12,0.16]
+\begin{slang}{Springs}
+// ---- Params ----
+float _Stiffness; // @param 60.0 range(1, 300)
+float _Damping;   // @param 2.0 range(0, 30)
+// ---- Functions ----
+ShadyInstance ComputeInstance(ShadyCompute c, ShadyInstance previous)
+{
+    float t = float(c.id) / float(c.count);
+    float a = t * 6.2832 * 7.0;                                           // seven rings
+    float r = 0.25 + 0.75 * t;
+    float beat = frac(c.time * 0.5 - t * 0.35);
+    float3 home = float3(cos(a) * r, beat < 0.12 ? 0.55 : 0.0, sin(a) * r); // a sudden kick
+
+    ShadyInstance result = previous;
+    if (c.frame == 0u)
+    {
+        result.positionScale = float4(home, 0.07);
+        result.velocity = float4(0.0, 0.0, 0.0, 0.0);
+    }
+    float3 p = result.positionScale.xyz;
+    float3 v = result.velocity.xyz;
+    float dt = min(c.deltaTime, 0.03);
+    v += ((home - p) * _Stiffness - v * _Damping) * dt;
+    p += v * dt;
+    result.positionScale.xyz = p;
+    result.velocity.xyz = v;
+    float speed = saturate(length(v) * 0.4);
+    result.colorExtrude = float4(lerp(float3(0.1, 0.35, 0.8), float3(1.0, 0.3, 0.15), speed), v.y * 0.25);
+    return result;
+}
+
+float3 DisplaceVertex(ShadyVertex v, float time)
+{
+    float stretch = clamp(1.0 + v.extrude, 0.5, 2.5);                      // squash and stretch
+    return v.position * float3(1.0 / sqrt(stretch), stretch, 1.0 / sqrt(stretch));
+}
+\end{slang}
+
+\code{DisplaceVertex} stretches each cube along its speed and makes it thinner in return, so that the volume stays the same. Animators call this \emph{squash and stretch}, and it is what makes the motion feel alive.
+
+\section{Fields and attractors}
+
+A particle does not need a target. It can also drift with a current. Give a velocity to each point in space, and let the particles follow it.
+
+\tutorial{A butterfly from chaos}{the Lorenz attractor, drawn by 20\,000 particles.}
+
+\step{Three equations}
+
+\begin{maths}{Lorenz, 1963}
+The meteorologist Edward Lorenz simplified the motion of warm air to three equations:
+\[ \dot x=\sigma\,(y-x),\qquad \dot y=x\,(\rho-z)-y,\qquad \dot z=xy-\beta z, \]
+with $\sigma=10$, $\rho=28$, $\beta=\frac83$. The dot means ``change per second''. Two points that start very close together follow the same path for a while, and then go completely different ways. Lorenz asked whether the flap of a butterfly's wings in Brazil can set off a tornado in Texas. That all paths together draw the wings of a butterfly is a beautiful coincidence.
+\end{maths}
+
+\step{Follow the current}
+The particles start in a small cloud. In each frame they take a few small Euler steps. Their color shows the speed. Scale the result down, since the attractor is about 50 units large.
+
+%! lorenz from=fountain inst=20000 cam=-0.35,0.1,3.2 frames=900 drop=_Gravity
+\begin{slang}[unbreakable]{The Lorenz attractor}
+// ---- Params ----
+float _Speed; // @param 0.6 range(0, 2)
+// ---- Functions ----
+float3 FlowAt(float3 p)
+{
+    return float3(10.0 * (p.y - p.x), p.x * (28.0 - p.z) - p.y, p.x * p.y - 2.6667 * p.z);
+}
+
+ShadyInstance ComputeInstance(ShadyCompute c, ShadyInstance previous)
+{
+    ShadyInstance result = previous;
+    if (c.frame == 0u)
+        result.velocity = float4(RandomOf(c.id, 1u) * 30.0 - 15.0, RandomOf(c.id, 2u) * 30.0 - 15.0, 10.0 + 30.0 * RandomOf(c.id, 3u), 0.0);
+    float3 q = result.velocity.xyz;  // here we keep the place in the big space
+    float dt = min(c.deltaTime, 0.03) * _Speed / 4.0;
+    for (int i = 0; i < 4; i++)
+        q += FlowAt(q) * dt;
+    result.velocity.xyz = q;
+    float speed = saturate(length(FlowAt(q)) / 220.0);
+    result.positionScale = float4(q.x / 22.0, (q.z - 25.0) / 22.0, q.y / 22.0, 0.008);
+    result.colorExtrude = float4(lerp(float3(0.05, 0.2, 0.9), float3(1.2, 0.35, 0.1), speed) * 0.6, 0.0);
+    return result;
+}
+\end{slang}
+
+\tutorial{Smoke in a current}{particles in a flow without sources.}
+
+\step{Curl}
+If particles follow the slope of a noise, they all end up in its valleys. We need a current that never piles up. There is a trick: go \emph{across} the slope. In 2D, turn the gradient by 90 degrees, $(\partial_y h,\,-\partial_x h)$, and you walk along the lines of equal height, around the hills, like water around stones. This is \term{curl noise}.
+
+%! curl from=lorenz drop=FlowAt,_Speed inst=16000 cam=0,0,2.8 frames=260
+\begin{slang}{Curl noise}
+// ---- Functions ----
+float2 CurrentAt(float2 p, float time)
+{
+    float e = 0.01;
+    float h = NoiseAt3(float3(p * 2.2, time * 0.15)) + 0.4 * NoiseAt3(float3(p * 5.0, time * 0.3));
+    float right = NoiseAt3(float3((p + float2(e, 0.0)) * 2.2, time * 0.15)) + 0.4 * NoiseAt3(float3((p + float2(e, 0.0)) * 5.0, time * 0.3));
+    float up = NoiseAt3(float3((p + float2(0.0, e)) * 2.2, time * 0.15)) + 0.4 * NoiseAt3(float3((p + float2(0.0, e)) * 5.0, time * 0.3));
+    return float2(up - h, h - right) / e;                                  // across the slope
+}
+
+ShadyInstance ComputeInstance(ShadyCompute c, ShadyInstance previous)
+{
+    ShadyInstance result = previous;
+    float life = previous.velocity.w - c.deltaTime;
+    float2 p = previous.positionScale.xy;
+    if (c.frame == 0u || life < 0.0)
+    {
+        uint salt = c.frame * 8u;
+        float a = RandomOf(c.id, salt) * 6.2832;
+        p = float2(cos(a), sin(a)) * 0.5;                                  // born on a ring
+        life = 1.0 + 4.0 * RandomOf(c.id, salt + 1u);
+        result.velocity.x = a;
+    }
+    p += CurrentAt(p, c.time) * 0.12 * c.deltaTime;
+    result.velocity.w = life;
+    result.positionScale = float4(p, 0.0, 0.0065);
+    float3 color = 0.5 + 0.5 * cos(result.velocity.x + float3(0.0, 2.1, 4.2));
+    result.colorExtrude = float4(color * color * 0.6 * smoothstep(0.0, 1.0, life), 0.0);
+    return result;
+}
+\end{slang}
+\shots[0.31]{bounce,fountain,springs}{Bouncing balls, a fountain of sparks, and springs that react to a kick.}
+\shots[0.42]{lorenz,curl}{The Lorenz attractor, and a ring that dissolves in a current of curl noise.}
+
+\begin{note}[In the engines]
+A simulation needs memory between frames. In Unity and Godot, the exported scripts provide it. In an Unreal material there is none, so simulations stand still there. Use the exported compute shader for those. See \cref{ch29}.
+\end{note}
+
+\begin{recap}
+  \item \code{previous} is what you returned in the last frame. Add \code{float4} members to remember more.
+  \item Initialize in frame 0.
+  \item First the velocity, then the position with the new velocity.
+  \item Particles are never removed. They are born again.
+  \item Springs: pull towards a target, minus friction. They bring life to any motion.
+\end{recap}
+
+\begin{exercises}
+  \item Put the bouncing balls into a box, so that they bounce off four walls too.
+  \item Make it snow: slow flakes that sway and pile up on the ground for a few seconds.
+  \item Fireworks: rockets that rise, and explode into balls of sparks. (Let 100 instances with neighboring numbers share a rocket.)
+  \item Simulate planets: gravity towards the center, $\vv a=-g\,\vv p/|\vv p|^3$. Which start velocity gives a circle?
+  \item Replace Lorenz by the Thomas attractor: $\dot x=\sin y-bx$, $\dot y=\sin z-by$, $\dot z=\sin x-bz$ with $b=0.19$.
+  \item Compare Euler with the exact solution for a falling ball. How large is the error after one second at 60 and at 10 frames per second?
+\end{exercises}

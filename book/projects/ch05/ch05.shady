@@ -1,0 +1,154 @@
+{
+ "shady": 2,
+ "active": 0,
+ "shaders": [
+  {
+   "shader": "grid.slang",
+   "mesh": "Quad",
+   "subdivision": 0,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0,
+    0,
+    1.18
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ]
+  },
+  {
+   "shader": "plot.slang",
+   "mesh": "Quad",
+   "subdivision": 0,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0,
+    0,
+    1.18
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ]
+  },
+  {
+   "shader": "fourier.slang",
+   "mesh": "Quad",
+   "subdivision": 0,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0,
+    0,
+    1.18
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ]
+  },
+  {
+   "shader": "sunset1.slang",
+   "mesh": "Quad",
+   "subdivision": 0,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0,
+    0,
+    1.18
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ]
+  },
+  {
+   "shader": "sunset2.slang",
+   "mesh": "Quad",
+   "subdivision": 0,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0,
+    0,
+    1.18
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ],
+   "time": 2
+  },
+  {
+   "shader": "sunset3.slang",
+   "mesh": "Quad",
+   "subdivision": 0,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0,
+    0,
+    1.18
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ],
+   "time": 2
+  },
+  {
+   "shader": "ball1.slang",
+   "mesh": "Quad",
+   "subdivision": 0,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0,
+    0,
+    1.18
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ],
+   "time": 0.3
+  },
+  {
+   "shader": "ball2.slang",
+   "mesh": "Quad",
+   "subdivision": 0,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0,
+    0,
+    1.18
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ],
+   "time": 0.02
+  }
+ ]
+}

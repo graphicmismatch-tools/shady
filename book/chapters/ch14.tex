@@ -1,0 +1,280 @@
+\bookchapter{ch14}{Textures}
+
+Formulas can draw a lot, but not a photograph of your grandmother. A \term{texture} is an image that a shader can read. In this chapter you load images, repeat, scroll and blend them, play animations, and cover a ball without a seam. You also learn what the GPU does behind your back to keep images from flickering.
+
+\section{Reading an image}
+
+Every Shady project has one texture ready to use, called \code{_MainTex}. The function \code{SampleMain(uv)} returns its color at a UV coordinate, as a \code{float4}. Until you load an image, it is white.
+
+The images for this chapter are in the folder \code{textures} next to this book.
+
+\tutorial{Your first texture}{an image on the canvas, then repeated, scrolled and bent.}
+
+\step{Load it}
+Open the canvas. In the section \ui{Textures}, click \ui{Load...} next to \code{_MainTex} and choose \code{grid.png}. You can also drop the file onto the window.
+
+%! tex1 from=canvas tex._MainTex=grid.png
+\begin{slang}[unbreakable]{Show the image}
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    return SampleMain(s.uv);
+}
+\end{slang}
+
+\step{Repeat and move it}
+Coordinates beyond 1 start over: the image repeats. So all the tricks for coordinates that you know (scale, shift, rotate) work with images.
+
+%! tex2 from=tex1
+\begin{slang}[unbreakable]{Three by three, and scrolling}
+// ---- Params ----
+float2 _Tiling; // @param 3.0
+float2 _Scroll; // @param 0.1, 0.0
+// ---- Functions ----
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    return SampleMain(s.uv * _Tiling + _Scroll * time);
+}
+\end{slang}
+
+\step{Bend it}
+Shift the coordinates by a wave before you sample, and you look at the picture through moving water.
+
+%! tex3 from=tex1 time=1
+\begin{slang}[unbreakable]{Under water}
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 uv = s.uv;
+    uv.x += 0.025 * sin(uv.y * 18.0 + time * 3.0);
+    uv.y += 0.02 * sin(uv.x * 23.0 + time * 2.3);
+    return SampleMain(uv) * float4(0.6, 0.9, 1.0, 1.0);
+}
+\end{slang}
+\shots[0.3]{tex1,tex2,tex3}{The test image, tiled, and bent.}
+
+\section{Between the pixels}
+
+A texture is a grid of color samples called \term{texels}. Your coordinates rarely hit the center of one. What should happen in between?
+
+\begin{itemize}
+  \item \textbf{Magnification}, when texels are larger than pixels: the GPU blends the four nearest ones, exactly as you did for value noise in \cref{ch07}. This is \term{bilinear filtering}. For a pixel-art look, move the coordinate to the center of the texel first, and nothing is left to blend.
+  \item \textbf{Minification}, when many texels fall into one pixel: picking one of them would give an arbitrary color that changes with every movement of the camera, a flickering mess. The correct answer is the average of all of them.
+\end{itemize}
+
+Averaging hundreds of texels for each pixel is too slow, so it is done in advance. A \term{mipmap} is a stack of copies of the image, each half as large as the one before: 512, 256, 128, down to 1. The GPU looks at how fast the coordinates change from pixel to pixel (\code{ddx} and \code{ddy} again) and picks the copy in which one texel is about as large as one pixel.
+
+\begin{maths}{what does a mipmap cost?}
+Each copy has a quarter of the texels of the previous one: $1+\tfrac14+\tfrac1{16}+\dots$. This geometric series has the sum $\frac1{1-1/4}=\frac43$. So the entire stack costs only a third more memory.
+
+Which level? If one step on the screen moves the coordinate by $n$ texels, the copy that is $n$ times smaller fits: $\text{level}=\log_2 n$.
+\end{maths}
+
+%! pixelart from=tex1 tex._MainTex=leaf.png
+\begin{slang}[unbreakable]{Pixel art from any image}
+// ---- Params ----
+float _Pixels; // @param 32.0 range(4, 128)
+// ---- Functions ----
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 uv = (floor(s.uv * _Pixels) + 0.5) / _Pixels;
+    float4 texel = SampleMain(uv);
+    float3 back = lerp(float3(0.85, 0.75, 0.6), float3(0.65, 0.5, 0.4), floor(s.uv.y * _Pixels) / _Pixels);
+    return float4(lerp(back, texel.rgb, step(0.5, texel.a)), 1.0);
+}
+\end{slang}
+
+\section{More than one texture}
+
+A line in the \emph{Textures} part of the shader, below \code{SHADY_TEXTURE(Main, 0)}, adds another texture. In this book such lines are marked with \code{// ---- Textures ----}.
+
+\begin{snippet}
+SHADY_TEXTURE(Rock, 1)
+SHADY_TEXTURE(Noise, 2) // @param linear
+\end{snippet}
+
+After the next \key{Ctrl+R} there is a control for each and a function \code{SampleRock(uv)}. The number is the slot, from 0 to 5. Add \code{// @param linear} when an image contains \emph{data} and not colors, such as noise, heights or normals. It switches off the conversion of \cref{sec:gamma}, which would distort the numbers.
+
+\tutorial{Sand, grass and rock}{a ground on which three materials meet in a natural way.}
+
+\step{Blend by a mask}
+We need three textures and two masks. The first try: a smooth blend.
+
+%! ground1 from=ch07/fbm drop=_Zoom tex._MainTex=grass.png tex._RockTex=rock.png tex._SandTex=sand.png
+\begin{slang}[unbreakable]{A plain blend}
+// ---- Textures ----
+SHADY_TEXTURE(Rock, 1)
+SHADY_TEXTURE(Sand, 2)
+// ---- Functions ----
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 uv = s.uv * 2.0;
+    float height = LayeredNoise(s.uv * 3.0 + 2.0);
+    float3 color = SampleSand(uv).rgb;
+    color = lerp(color, SampleMain(uv).rgb, smoothstep(0.3, 0.5, height));
+    color = lerp(color, SampleRock(uv).rgb, smoothstep(0.5, 0.7, height));
+    return float4(color, 1.0);
+}
+\end{slang}
+
+\step{Blend by detail}
+In the areas of transition, the plain blend looks like two transparent photographs. In nature, sand fills the gaps between blades of grass first. So let the image itself have a say: bright texels stick out, so they win. We add the brightness of the texture to the mask before we cut it with a narrow \code{smoothstep}.
+
+%! ground2 from=ground1
+\begin{slang}[unbreakable]{A blend that follows the detail}
+float BlendBy(float mask, float detail, float softness)
+{
+    return smoothstep(0.5 - softness, 0.5 + softness, mask + (detail - 0.5) * (1.0 - abs(mask * 2.0 - 1.0)));
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 uv = s.uv * 2.0;
+    float height = LayeredNoise(s.uv * 3.0 + 2.0);
+    float3 sand = SampleSand(uv).rgb;
+    float3 grass = SampleMain(uv).rgb;
+    float3 rock = SampleRock(uv).rgb;
+    float3 color = lerp(sand, grass, BlendBy(smoothstep(0.3, 0.5, height), saturate(grass.g * 5.0), 0.12));
+    color = lerp(color, rock, BlendBy(smoothstep(0.5, 0.7, height), saturate(rock.g * 4.0), 0.12));
+    return float4(color, 1.0);
+}
+\end{slang}
+\shots[0.3]{pixelart,ground1,ground2}{Pixel art, a plain blend of three materials, and one that respects their detail.}
+
+\tutorial{An explosion from a flipbook}{an animation stored as a sheet of frames.}
+
+\step{Cut out one frame}
+\code{puff.png} contains 16 frames in 4 rows and 4 columns. To show one, scale the coordinates down to a quarter and move to the right column and row.
+
+\step{Play and blend}
+The frame number is \code{floor(time * speed)}. With so few frames, the motion stutters. Blend each frame with the next by the fraction, and it looks smooth.
+
+%! flip from=canvas tex._MainTex=puff.png time=0.42
+\begin{slang}[unbreakable]{Flipbook with blending}
+// ---- Params ----
+float _FramesPerSecond; // @param 12.0 range(1, 30)
+// ---- Functions ----
+float4 FrameOf(float2 uv, float index)
+{
+    float n = index - 16.0 * floor(index / 16.0);             // start over after 16
+    float2 cell = float2(n - 4.0 * floor(n / 4.0), floor(n / 4.0));
+    return SampleMain((cell + clamp(uv, 0.01, 0.99)) / 4.0);
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float t = time * _FramesPerSecond;
+    float4 now = FrameOf(s.uv, floor(t));
+    float4 next = FrameOf(s.uv, floor(t) + 1.0);
+    float4 puff = lerp(now, next, frac(t));
+    float3 back = lerp(float3(0.12, 0.2, 0.35), float3(0.5, 0.45, 0.45), s.uv.y);
+    return float4(lerp(back, puff.rgb * 1.3, puff.a), 1.0);
+}
+\end{slang}
+%= flip_b from=flip time=0.62
+%= flip_c from=flip time=0.83
+\shots[0.28]{flip,flip_b,flip_c}{Three moments of the explosion.}
+
+\code{x - y * floor(x / y)} is the remainder of a division. There is a function for it, \code{fmod}, but it behaves differently in different languages for negative numbers.
+
+\section{Textures without UVs: triplanar mapping}
+
+Put the grid image on a sphere, and you can see how it is squeezed at the poles. For rocks and terrain it is often easier to do without the UVs of the mesh and \emph{project} the image from outside, like a slide projector. One projector stretches the image on the sides that are parallel to its beam. So use three, along $x$, $y$ and $z$, and let each surface choose the one that it faces most.
+
+\tutorial{A mossy boulder}{triplanar mapping with moss that grows on top.}
+
+%! tri0 from=ball mesh=Sphere tex._MainTex=grid.png
+\begin{slang}[unbreakable]{The UVs of the sphere}
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float light = 0.25 + 0.75 * saturate(dot(normalize(s.normal), normalize(float3(0.4, 0.8, 0.5))));
+    return float4(SampleMain(s.uv * float2(2.0, 1.0)).rgb * light, 1.0);
+}
+\end{slang}
+
+\step{Three projections}
+The components of the normal say how much the surface faces each axis. Their absolute values are the weights. A power sharpens the transition, and dividing by the sum makes them add up to 1.
+
+%! tri1 from=tri0
+\begin{slang}[unbreakable]{Triplanar}
+// ---- Params ----
+float _Tiles; // @param 1.5 range(0.2, 8)
+// ---- Functions ----
+float3 WeightsOf(float3 normal)
+{
+    float3 w = abs(normal);
+    w = w * w * w * w;
+    return w / (w.x + w.y + w.z);
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float3 normal = normalize(s.normal);
+    float3 w = WeightsOf(normal);
+    // images start at the top
+    float3 p = float3(s.position.x, -s.position.y, s.position.z) * _Tiles;
+    float3 color = SampleMain(p.zy).rgb * w.x + SampleMain(p.xz).rgb * w.y + SampleMain(p.xy).rgb * w.z;
+    float light = 0.25 + 0.75 * saturate(dot(normal, normalize(float3(0.4, 0.8, 0.5))));
+    return float4(color * light, 1.0);
+}
+\end{slang}
+
+On some sides the letters are mirrored, because a projector shines through the ball and out at the back. On rock or grass nobody can tell.
+
+\step{Rock and moss}
+Use rock as the main texture and add grass. Moss likes to grow on top: the mask is \code{normal.y}. The brightness of the rock disturbs the edge, as in the last tutorial. To turn the ball into a boulder, move the vertices with noise as in \cref{ch12}.
+
+%! boulder from=ch12/slime drop=LumpAt,_Lumps,_Size time=0 color=[1,1,1,1] tex._MainTex=rock.png tex._GrassTex=grass.png
+\begin{slang}{The boulder}
+// ---- Textures ----
+SHADY_TEXTURE(Grass, 1)
+// ---- Params ----
+float _Tiles; // @param 1.3 range(0.2, 8)
+float _Moss;  // @param 0.55 range(0, 1)
+// ---- Functions ----
+float3 WeightsOf(float3 normal)
+{
+    float3 w = abs(normal);
+    w = w * w * w * w;
+    return w / (w.x + w.y + w.z);
+}
+
+float3 DisplaceVertex(ShadyVertex v, float time)
+{
+    float3 p = v.position;
+    float bulge = NoiseAt3(p * 2.5 + 7.0) + 0.5 * abs(NoiseAt3(p * 6.0) - 0.5) + 0.12 * NoiseAt3(p * 17.0);
+    p *= 0.55 + 0.75 * bulge;
+    p.y = max(p.y, -0.3) * 0.85;                                  // flat at the bottom
+    return p;
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float3 normal = normalize(s.normal);
+    float3 w = WeightsOf(normal);
+    float3 p = s.position * _Tiles;
+    float3 rock = SampleMain(p.zy).rgb * w.x + SampleMain(p.xz).rgb * w.y + SampleMain(p.xy).rgb * w.z;
+    float3 moss = SampleGrass(p.zy).rgb * w.x + SampleGrass(p.xz).rgb * w.y + SampleGrass(p.xy).rgb * w.z;
+    float grown = smoothstep(-0.05, 0.12, normal.y - 1.0 + _Moss + (rock.g - 0.15) * 0.8);
+    float3 color = lerp(rock * 1.4, moss * 1.1, grown);
+    float sun = saturate(dot(normal, normalize(float3(0.4, 0.8, 0.5))));
+    float3 light = float3(1.0, 0.93, 0.8) * sun + lerp(float3(0.1, 0.08, 0.06), float3(0.3, 0.38, 0.5), normal.y * 0.5 + 0.5);
+    return float4(color * light, 1.0);
+}
+\end{slang}
+\shots[0.31]{tri0,tri1,boulder}{The UVs of a sphere squeeze the image at the pole. Three projections do not. Right: rock and moss.}
+
+\begin{recap}
+  \item \code{SampleMain(uv)} reads an image. Coordinates beyond 1 repeat it.
+  \item \code{SHADY_TEXTURE(Name, slot)} adds more. Mark data with \code{// @param linear}.
+  \item Mipmaps are smaller copies that prevent flickering in the distance.
+  \item Let the detail of a texture disturb the mask that blends it.
+  \item Triplanar mapping projects from three sides and needs no UVs.
+\end{recap}
+
+\begin{exercises}
+  \item Fade between two images with a slider: first evenly, then as a wipe from left to right, and then by the noise texture.
+  \item Show the red, green and blue channels of an image next to each other.
+  \item Make a conveyor belt: a scrolling texture on a plane, at one speed on the left half and another on the right.
+  \item Let the leaf fall: it moves down, swings left and right, and turns. Draw ten of them at different speeds.
+  \item Put a decal, such as the leaf, onto a carved cube from \cref{ch10}, visible on one side only.
+  \item Give \code{noise.png} a job that so far a formula has done, for example in the clouds of \cref{ch07}. What gets better, and what gets worse?
+\end{exercises}

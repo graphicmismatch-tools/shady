@@ -1,0 +1,104 @@
+{
+ "shady": 2,
+ "active": 0,
+ "shaders": [
+  {
+   "shader": "blade1.slang",
+   "mesh": "Quad",
+   "subdivision": 3,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0.5,
+    0.1,
+    1.9
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ],
+   "baseColor": [
+    0.3,
+    0.55,
+    0.1,
+    1
+   ]
+  },
+  {
+   "shader": "field.slang",
+   "mesh": "Quad",
+   "subdivision": 3,
+   "instances": 15000,
+   "sendInstances": true,
+   "extrudeAmount": 0,
+   "camera": [
+    0.6,
+    0.22,
+    3.0
+   ],
+   "clearColor": [
+    0.5,
+    0.68,
+    0.85
+   ],
+   "baseColor": [
+    1,
+    1,
+    1,
+    1
+   ]
+  },
+  {
+   "shader": "meadow1.slang",
+   "mesh": "Quad",
+   "subdivision": 3,
+   "instances": 15000,
+   "sendInstances": true,
+   "extrudeAmount": 0,
+   "camera": [
+    0.6,
+    0.22,
+    3.0
+   ],
+   "clearColor": [
+    0.5,
+    0.68,
+    0.85
+   ],
+   "baseColor": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "time": 2
+  },
+  {
+   "shader": "meadow2.slang",
+   "mesh": "Quad",
+   "subdivision": 3,
+   "instances": 15000,
+   "sendInstances": true,
+   "extrudeAmount": 0,
+   "camera": [
+    0.6,
+    0.22,
+    3.0
+   ],
+   "clearColor": [
+    0.5,
+    0.68,
+    0.85
+   ],
+   "baseColor": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "time": 2
+  }
+ ]
+}

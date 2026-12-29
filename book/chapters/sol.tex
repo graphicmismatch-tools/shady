@@ -1,0 +1,537 @@
+\bookchapter{sol}{Answers and solutions}
+
+There is rarely \emph{one} solution. If yours looks right, it is right. For the harder exercises you find complete shaders here. They are also in the project \code{projects/sol}. For the rest, there is a hint. Look only after you have tried.
+
+\newcommand{\answers}[1]{\section*{\Cref{#1}}}
+\newcommand{\ans}[1]{\par\textsf{\textbf{#1}}\enspace}
+
+\answers{ch01}
+\ans{1} \code{float4(0.0, 0.0, 0.2, 1.0)}, all ones, and all \code{0.21}. (Not 0.5. \Cref{ch02} explains why.)
+\ans{2} Cyan.
+\ans{3} \code{0.5 + 0.5 * sin(time * 3.14)} in all three channels.
+\ans{4} When one is bright, the other is dark: they are half a wave ($\pi$) apart, so red and blue take turns.
+
+\answers{ch02}
+\ans{2} \code{lerp(gray, color, _Saturation)}, where \code{gray} is the luminance in all three channels.
+\ans{3} \code{lerp} goes on past the end: the color moves further away from gray and gets more intense, until a channel falls below 0.
+\ans{4} Raise the slider to the power 2.2 before you multiply.
+
+\answers{ch03}
+\ans{1} \code{min(min(x, 1.0 - x), min(y, 1.0 - y)) < 0.1}.
+\ans{4} Multiply two edges: \code{smoothstep(0.0, 0.05, x) * smoothstep(0.55, 0.5, x)}.
+\ans{5} The complete wall, with a different shade for each brick:
+
+%! bricks from=canvas
+\begin{slang}[unbreakable]{3.5: A brick wall}
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 p = s.uv * float2(5.0, 12.0);
+    float row = floor(p.y);
+    p.x += 0.5 * frac(row * 0.5) * 2.0;                         // 0 or a half
+    float2 brick = float2(floor(p.x), row);
+    float2 q = frac(p);
+    float inside = step(0.04, q.x) * step(0.1, q.y);
+    float shade = 0.75 + 0.5 * frac(sin(dot(brick, float2(12.9898, 78.233))) * 43758.5453);
+    float3 color = lerp(float3(0.55, 0.52, 0.48), float3(0.45, 0.12, 0.06) * shade, inside);
+    return float4(color, 1.0);
+}
+\end{slang}
+
+\answers{ch04}
+\ans{1} \code{max(big, -small)}: cut the second circle out of the first.
+\ans{2} \code{frac(length(p) * 5.0) < 0.5}, and cut it off at radius 1.
+\ans{3} \code{p = abs(p); if (p.y > p.x) p = p.yx;} leaves one arm.
+\ans{5} Use a wide \code{smoothstep} on the distance: \code{smoothstep(0.15, -0.05, d)}.
+\ans{6} $\max(a,b)=-\min(-a,-b)$, so \code{SmoothMax(a, b, k)} is \code{-SmoothMin(-a, -b, k)}.
+
+\answers{ch05}
+\ans{1} The first and the third are the same.
+\ans{2} \code{abs(frac(x) * 2.0 - 1.0)}.
+\ans{3} A heart from two circles and a square that is turned by 45 degrees:
+
+%! heart from=canvas time=0.21
+\begin{slang}[unbreakable]{5.3: A beating heart}
+float HeartDistance(float2 p)
+{
+    p.x = abs(p.x);
+    float2 q = float2(p.x + p.y, p.x - p.y) * 0.7071;           // turned by 45 degrees
+    float2 box = abs(q) - 0.35;
+    float square = length(max(box, 0.0)) + min(max(box.x, box.y), 0.0);
+    return min(square, length(q - float2(0.35, 0.0)) - 0.35);
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float x = frac(time);
+    float beat = exp(-90.0 * (x - 0.2) * (x - 0.2)) + 0.6 * exp(-90.0 * (x - 0.45) * (x - 0.45));
+    float2 p = float2(s.uv.x * 2.0 - 1.0, 0.95 - s.uv.y * 2.0) / (1.0 + 0.18 * beat);
+    float d = HeartDistance(p);
+    float edge = fwidth(d);
+    float3 color = float3(0.06, 0.01, 0.03) + float3(0.7, 0.02, 0.08) * exp(-max(d, 0.0) * 6.0) * (0.25 + beat * 0.6);
+    float3 heart = float3(0.85, 0.02, 0.07) * (0.75 - d * 0.9);
+    return float4(lerp(heart, color, smoothstep(-edge, edge, d)), 1.0);
+}
+\end{slang}
+\ans{6} The height of the bounces shrinks: multiply the parabola by \code{pow(0.7, n)}, where \code{n} is the number of the bounce. The time of a bounce shrinks with the \emph{root} of the height.
+
+\answers{ch06}
+\ans{1} First move, then turn: \code{RotateBy(RotateBy(p, a) - float2(0.6, 0.0), b)}. The outer call is the spin of the square itself.
+\ans{3} Two gears mesh if the speeds are opposite, and the numbers of teeth have the same ratio as the radii. Shift the second by half a tooth:
+
+%! gears from=canvas time=1
+\begin{slang}{6.3: Two gears}
+float2 RotateBy(float2 p, float angle)
+{
+    float c = cos(angle);
+    float s = sin(angle);
+    return float2(p.x * c - p.y * s, p.x * s + p.y * c);
+}
+
+float AngleOf(float2 p)
+{
+    float angle = acos(clamp(p.x / max(length(p), 0.000001), -1.0, 1.0));
+    return p.y < 0.0 ? -angle : angle;
+}
+
+float GearDistance(float2 p, float radius, float teeth)
+{
+    float r = length(p);
+    float tooth = cos(AngleOf(p) * teeth);
+    float rim = radius + 0.045 * clamp(tooth * 2.5, -1.0, 1.0);
+    float spokes = max(abs(r - radius * 0.55) - radius * 0.2, 0.35 - abs(cos(AngleOf(p) * 2.5)));
+    return max(max(r - rim, 0.12 * radius - r) * 0.8, -spokes);
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 p = float2(s.uv.x * 2.0 - 1.0, 1.0 - s.uv.y * 2.0);
+    float turn = time * 0.4;
+    float a = GearDistance(RotateBy(p - float2(-0.3, -0.12), turn), 0.52, 16.0);
+    float b = GearDistance(RotateBy(p - float2(0.47, 0.258), -turn * 2.0 - 0.02), 0.26 * 1.0 + 0.055, 8.0);
+    float edge = fwidth(p.x);
+    float3 color = lerp(float3(0.07, 0.09, 0.12), float3(0.12, 0.15, 0.19), s.uv.y);
+    color = lerp(color, float3(0.75, 0.45, 0.12), smoothstep(edge, -edge, a));
+    color = lerp(color, float3(0.45, 0.5, 0.55), smoothstep(edge, -edge, b));
+    return float4(color, 1.0);
+}
+\end{slang}
+
+\ans{6} The honeycomb. Two grids of rectangles with the sides 1 and $\sqrt3$; the second one is shifted by half a rectangle. Each pixel takes the nearer center. The distance to the border of a hexagon is 0.5 minus the largest of three dot products, and symmetry reduces these to two:
+
+%! honeycomb from=canvas time=1
+\begin{slang}[unbreakable]{6.6: A honeycomb}
+float4 HexAt(float2 p)  // xy: from the center, zw: which cell
+{
+    float2 size = float2(1.0, 1.7320508);
+    float2 first = floor(p / size + 0.5);
+    float2 second = floor(p / size) + 0.5;
+    float2 a = p - first * size;
+    float2 b = p - second * size;
+    return dot(a, a) < dot(b, b) ? float4(a, first) : float4(b, second);
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 p = (s.uv - 0.5) * 7.0;
+    float4 hex = HexAt(p);
+    float2 q = abs(hex.xy);
+    float border = 0.5 - max(q.x, dot(q, float2(0.5, 0.8660254)));   // 0 at the border
+    float random = frac(sin(dot(hex.zw, float2(12.9898, 78.233))) * 43758.5453);
+    float full = 0.5 + 0.5 * sin(time + random * 6.2832);
+    float3 honey = lerp(float3(0.35, 0.14, 0.01), float3(1.0, 0.55, 0.03), full);
+    honey *= 0.7 + border * 1.1;
+    float wall = smoothstep(0.05, 0.05 - fwidth(p.x) * 1.5, border);
+    return float4(lerp(honey, float3(0.95, 0.75, 0.3), wall), 1.0);
+}
+\end{slang}
+\shots[0.235]{bricks,heart,gears,honeycomb}{Solutions 3.5, 5.3, 6.3 and 6.6.}
+
+\answers{ch07}
+\ans{2} Add \code{floor(time * 24.0)} to the coordinate before the hash.
+\ans{3} The number of the star is \code{floor(time / 5.0)}. Hash it to get the start and the direction.
+\ans{4} \code{length(p) - 0.6 + 0.08 * (LayeredNoise(p * 6.0) - 0.5)}.
+\ans{5} Lightning is one over the distance to the line where the noise crosses its middle value:
+
+%! lightning from=ch07/noise drop=_Zoom time=0.6
+\begin{slang}[unbreakable]{7.5: Lightning}
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 p = float2(s.uv.x * 2.0 - 1.0, 1.0 - s.uv.y * 2.0);
+    float glow = 0.0;
+    for (int i = 0; i < 3; i++)
+    {
+        float n = float(i);
+        float2 q = float2(p.y * 1.6 + n * 9.0, floor(time * 8.0) * 0.37 + n);
+        float bend = 0.0;
+        float height = 0.5;
+        for (int j = 0; j < 6; j++)
+        {
+            bend += (NoiseAt(q) - 0.5) * height;
+            q = q * 2.1 + 3.0;
+            height *= 0.52;
+        }
+        glow += 0.012 / (abs(p.x + bend * (1.2 - p.y) - (n - 1.0) * 0.12 * (1.0 - p.y)) + 0.004) / (1.0 + n);
+    }
+    float3 cloud = float3(0.1, 0.12, 0.22) * smoothstep(0.2, 1.2, p.y + NoiseAt(p * 3.0));
+    return float4(cloud + float3(0.45, 0.55, 1.0) * glow * 0.45, 1.0);
+}
+\end{slang}
+
+\answers{ch08}
+\ans{3} One ring per cell, from \cref{ch05} and the cell trick. Neighbors have to be checked too, since a ring grows past its cell:
+
+%! puddle from=canvas time=2
+\begin{slang}{8.3: Rain on a puddle}
+float2 HashAt2(float2 p)
+{
+    return frac(sin(float2(dot(p, float2(127.1, 311.7)), dot(p, float2(269.5, 183.3)))) * 43758.5453);
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 p = s.uv * 5.0;
+    float2 middle = floor(p);
+    float2 slope = float2(0.0, 0.0);
+    for (int y = -1; y <= 1; y++)
+    {
+        for (int x = -1; x <= 1; x++)
+        {
+            float2 cell = middle + float2(float(x), float(y));
+            float2 random = HashAt2(cell);
+            float clock = time * 0.7 + random.x * 5.0;
+            float age = frac(clock);
+            float2 way = p - cell - 0.2 - 0.6 * HashAt2(cell + floor(clock) * 7.0);
+            float r = length(way);
+            float d = r - age;                                    // distance to the ring
+            slope += way / max(r, 0.01) * sin(d * 30.0) * exp(-d * d * 60.0) * (1.0 - age);
+        }
+    }
+    float3 normal = normalize(float3(slope * 0.8, 1.0));
+    float light = dot(normal, normalize(float3(-0.5, -0.6, 0.7)));
+    float3 color = lerp(float3(0.03, 0.05, 0.08), float3(0.35, 0.45, 0.55), smoothstep(0.4, 1.0, light));
+    return float4(color + pow(saturate(light), 40.0) * 0.4, 1.0);
+}
+\end{slang}
+\ans{5} Diamonds, and squares.
+
+\answers{ch09}
+\ans{1} $(a_xb_x-a_yb_y,\;a_xb_y+a_yb_x)$. The picture has two-fold symmetry: $n$ in $z^n+c$ gives $n-1$ arms.
+\ans{2} Zoom with \code{exp(-6.0 * (0.5 - 0.5 * cos(time * 0.2)))}.
+\ans{4} One line differs from the Mandelbrot set. The picture is upside down on purpose, so that the ship swims:
+
+%! ship from=canvas
+\begin{slang}[unbreakable]{9.4: The burning ship}
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 c = float2(-1.762, -0.028) + (s.uv - 0.5) * 0.09;
+    float2 z = float2(0.0, 0.0);
+    float steps = 0.0;
+    for (int i = 0; i < 200; i++)
+    {
+        z = abs(z);                                                  // the only difference
+        z = float2(z.x * z.x - z.y * z.y, 2.0 * z.x * z.y) + c;
+        if (dot(z, z) > 256.0)
+            break;
+        steps += 1.0;
+    }
+    if (steps > 199.0)
+        return float4(0.0, 0.0, 0.0, 1.0);
+    float even = steps - log2(log2(dot(z, z)) * 0.5);
+    float t = saturate(even / 45.0);
+    return float4(float3(2.2, 0.9, 0.25) * t * t + float3(0.03, 0.0, 0.05), 1.0);
+}
+\end{slang}
+
+\ans{6} Fold the plane twice, so that the three corners come to lie on top of each other, then double the size:
+
+%! sierpinski from=canvas
+\begin{slang}[unbreakable]{9.6: The Sierpinski triangle}
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 p = float2(s.uv.x * 2.0 - 1.0, 1.2 - s.uv.y * 2.0) * 1.2;
+    float2 top = float2(0.0, 1.0);
+    float size = 1.0;
+    float2 mirror = float2(0.8660254, 0.5);  // normal of the slanted fold
+    for (int i = 0; i < 8; i++)
+    {
+        p.x = abs(p.x);                                              // left onto right
+        // below onto above
+        p -= 2.0 * max(dot(p, float2(0.5, -0.8660254)), 0.0) * float2(0.5, -0.8660254);
+        p = p * 2.0 - top;  // around the corner at the top
+        size *= 2.0;
+    }
+    float2 q = float2(abs(p.x), p.y);
+    float d = max(dot(q, mirror) - 0.5, -p.y - 0.5) / size;          // the last small triangle
+    float ink = smoothstep(fwidth(s.uv.x) * 2.0, 0.0, d);
+    return float4(lerp(float3(0.95, 0.92, 0.85), float3(0.1, 0.15, 0.35), ink), 1.0);
+}
+\end{slang}
+\shots[0.235]{lightning,puddle,ship,sierpinski}{Solutions 7.5, 8.3, 9.4 and 9.6.}
+
+\answers{ch10}
+\ans{1} $3+0-3=0$: they are perpendicular.
+\ans{2} \code{step(0.0, normal.y)} as the third argument of a \code{lerp}.
+\ans{4} Compare the heights: the small ball is in front if its own $z$ is larger. Its path is \code{float3(cos(t), 0.0, sin(t)) * 1.3}.
+\ans{5} \code{dot(normal, s.view) > 0.9}, and \code{dot(normal, normalize(float3(1.0, 0.0, -1.0))) > 0.9}, if north is $-z$.
+
+\answers{ch11}
+\ans{1} \code{float3(cos(time), sin(time), 0.3)}. Let the color depend on \code{sin(time)}: \code{lerp(red, white, saturate(...))}.
+\ans{4} All points of a flat side have the same normal. With a lamp nearby, at least the direction to it changes.
+\ans{5} $\hatv h$ turns only half as fast as the reflected ray. A Phong power of $p$ corresponds to about $4p$ with Blinn.
+
+\answers{ch12}
+\ans{2} \code{p.y += 0.1 * sin(r * 20.0 - time * 6.0) * exp(-r * 3.0)} with \code{r = length(p.xz)}.
+\ans{5} \code{float3(sin(a), cos(a), z) * r} with \code{a = x * 6.2832}. To unroll, let the radius go to infinity while the length of the arc stays the same.
+\ans{6} The slope is $Ak\cos kx$, so the normal is $\operatorname{normalize}(-Ak\cos kx,\,1,\,0)$.
+
+\answers{ch13}
+\ans{2} Yes. Turning a book first forward and then sideways is not the same as sideways and then forward.
+\ans{6} Leave out the division: \code{p.xy * _Lens} without \code{/ away}.
+
+\answers{ch14}
+\ans{1} \code{lerp(a, b, t)}, \code{lerp(a, b, step(s.uv.x, t))}, and \code{lerp(a, b, step(noise, t))}.
+\ans{5} \code{step(0.5, normal.z)} as a mask, and \code{s.objectPosition.xy + 0.5} as the coordinate.
+
+\answers{ch15}
+\ans{1} \code{sin(p.y * 40.0)}. For a spiral, add the angle around the axis: \code{sin(p.y * 40.0 + angle)}.
+\ans{3} Add the $x$ and $y$ of both unpacked maps, keep one $z$, and normalize.
+\ans{5} From \code{uv}, step along the direction to the lamp in the tangent frame while the height rises. If the relief is ever higher than the ray, the point is in shadow.
+
+\answers{ch16}
+\ans{3} \code{color = under * (1.0 - coatFresnel) + coat}, with a roughness of 0.05 for the coat.
+\ans{4} \code{color *= lerp(1.0, 0.5, wet)} and \code{roughness = lerp(roughness, 0.07, wet)}.
+
+\answers{ch17}
+\ans{3} Ribs are an \code{abs(sin())} of the angle. The rest is the apple, only flatter:
+
+%! pumpkin from=ch17/apple1 color=[0.95,0.35,0.03,1] clear=[0.1,0.08,0.15]
+\begin{slang}{17.3: A pumpkin with a face}
+float AngleOf(float2 p)
+{
+    float angle = acos(clamp(p.x / max(length(p), 0.000001), -1.0, 1.0));
+    return p.y < 0.0 ? -angle : angle;
+}
+
+float3 DisplaceVertex(ShadyVertex v, float time)
+{
+    float3 p = v.position * 2.0;
+    float side = length(p.xz);
+    float ribs = abs(sin(AngleOf(p.xz) * 5.0));
+    p.xz *= 0.92 + 0.12 * sqrt(ribs + 0.02);
+    p.y *= 0.78 + 0.05 * ribs * side;
+    p.y -= (p.y > 0.0 ? 0.35 : -0.2) * exp(-side * side * 8.0);
+    if (side < 0.13 && v.position.y > 0.0)
+        p.y += 0.45;                                                   // the stem
+    return p * 0.5;
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float3 normal = normalize(s.normal);
+    float3 p = s.objectPosition;
+    float light = saturate(dot(normal, normalize(float3(-0.4, 0.8, 0.5)))) + 0.15;
+    float3 color = s.albedo * light;
+    if (length(p.xz) < 0.07 && p.y > 0.0)
+        color = float3(0.12, 0.2, 0.04) * light;
+    float2 q = float2(p.x * 0.7648 - p.z * 0.6442, p.y);  // in front, seen from the camera
+    float front = p.x * 0.6442 + p.z * 0.7648;
+    float eyes = max(abs(abs(q.x) - 0.16) * 1.6 + q.y * 0.9 - 0.16, 0.05 - q.y);
+    float smile = abs(length(q - float2(0.0, 0.1)) - 0.26) - 0.045 + 0.02 * step(0.5, frac(q.x * 9.0));
+    smile = max(smile, q.y + 0.04);
+    float hole = step(min(eyes, smile), 0.0) * step(0.0, front);
+    float flicker = 0.85 + 0.15 * sin(time * 13.0) * sin(time * 7.3);
+    return float4(lerp(color, float3(1.6, 0.8, 0.15) * flicker, hole), 1.0);
+}
+\end{slang}
+
+\answers{ch18}
+\ans{1} Add the height to the pattern: \code{pattern * 0.3 + (s.objectPosition.y + 0.5) * 0.7}.
+\ans{2} \code{pow(1.0 - facing, 2.0)} as the color, with \ui{Additive} and \ui{Cull faces} \ui{None}.
+\ans{5} \code{FilmColor} from the bubble, on a plane, with \code{300.0 + 500.0 * noise} for the thickness.
+
+\answers{ch19}
+\ans{4} Take \code{SeaOffset} at three nearby places. They form a triangle, and its normal is the direction of the mast.
+\ans{6} With $\varphi=kx_0$: $\frac{d}{dx_0}(x,y)=(1-ka\cos\varphi,\;-ka\sin\varphi)$. Turned by 90 degrees, the normal is $(ka\sin\varphi,\;1-ka\cos\varphi)$, normalized.
+
+\answers{ch20}
+\ans{2} \code{(floor(h * n) + smoothstep(0.3, 0.7, frac(h * n))) / n}.
+\ans{5} A lava planet needs the ridges of \cref{ch07}, turned into cracks:
+
+%! lava from=ch20/planet1 drop=LandAt,GroundColor,_SeaLevel time=1
+\begin{slang}[unbreakable]{20.5: A young planet}
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float3 p = normalize(s.objectPosition);
+    float bend = LayeredNoise3(p * 3.0);
+    float cracks = 0.0;
+    float a = 0.6;
+    float3 q = p * 3.0 + bend * 1.2;
+    for (int i = 0; i < 4; i++)
+    {
+        float ridge = 1.0 - abs(NoiseAt3(q) * 2.0 - 1.0);
+        cracks += a * pow(ridge, 7.0);
+        q = q * 2.1 + 4.0;
+        a *= 0.55;
+    }
+    float pulse = 0.8 + 0.3 * sin(time + bend * 12.0);
+    float3 glow = float3(1.9, 0.55, 0.08) * cracks * pulse;
+    float light = saturate(dot(p, normalize(float3(-0.3, 0.35, 0.8)))) + 0.04;
+    float3 crust = float3(0.12, 0.09, 0.085) * (0.5 + LayeredNoise3(p * 14.0)) * light * 1.4;
+    float edge = pow(1.0 - saturate(dot(p, s.view)), 3.0);
+    return float4(crust + glow * glow * 1.4 + float3(1.0, 0.25, 0.05) * edge * 0.35, 1.0);
+}
+\end{slang}
+
+\answers{ch21}
+\ans{1} The staircase is the helix with fewer points per turn and a height of \code{t * 2.0 - 1.0}.
+\ans{3} In a logarithmic spiral, the angle grows with $\ln r$. Random numbers that are raised to a power gather near the arms:
+
+%! galaxy from=ch22/fountain inst=20000 cam=0.4,0.75,2.7 cull=Back frames=1 time=4 drop=_Gravity
+\begin{slang}[unbreakable]{21.3: A galaxy}
+ShadyInstance ComputeInstance(ShadyCompute c, ShadyInstance previous)
+{
+    float arm = floor(RandomOf(c.id, 1u) * 4.0);
+    float r = 0.04 + 1.25 * pow(RandomOf(c.id, 2u), 1.7);
+    float x = RandomOf(c.id, 3u) * 2.0 - 1.0;
+    float beside = x * x * x * 0.9;                                    // mostly near the arm
+    float a = arm * 1.5708 + 2.6 * log(r + 0.1) + beside - c.time * 0.08;
+    float y = (RandomOf(c.id, 4u) - 0.5) * 0.35 * exp(-r * 3.0) + (RandomOf(c.id, 5u) - 0.5) * 0.03;
+
+    ShadyInstance result = previous;
+    result.positionScale = float4(cos(a) * r, y, sin(a) * r, 0.004 + 0.009 * pow(RandomOf(c.id, 6u), 6.0));
+    float3 color = lerp(float3(1.0, 0.7, 0.4), float3(0.25, 0.45, 1.0), smoothstep(0.1, 0.8, r));
+    if (RandomOf(c.id, 7u) > 0.95)
+        color = float3(1.0, 0.15, 0.35);  // clouds where stars are born
+    result.colorExtrude = float4(color * (1.0 - 0.6 * abs(beside)), 0.0);
+    result.velocity = float4(0.0, 0.0, 0.0, 0.0);
+    return result;
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    return float4(s.albedo * 0.3, 1.0);
+}
+\end{slang}
+
+\answers{ch22}
+\ans{3} Fireworks can do without a memory. Everything follows from the age of the rocket, if we solve the motion by hand: with friction, the way is $v\,(1-e^{-kt})/k$.
+
+%! fireworks from=ch22/fountain inst=6000 cam=0.3,0.05,3.6 cull=Back frames=1 time=3.1 drop=_Gravity
+\begin{slang}{22.3: Fireworks}
+ShadyInstance ComputeInstance(ShadyCompute c, ShadyInstance previous)
+{
+    uint rocket = c.id / 250u;  // 250 sparks share a rocket
+    float clock = c.time * 0.45 + RandomOf(rocket, 1u);
+    uint salt = uint(floor(clock)) * 8u + 2u;  // each shot is different
+    float t = frac(clock) / 0.45;  // seconds since the launch
+    float3 top = float3(RandomOf(rocket, salt) * 2.6 - 1.3, 0.2 + 0.8 * RandomOf(rocket, salt + 1u), RandomOf(rocket, salt + 2u) - 0.5);
+
+    ShadyInstance result = previous;
+    float3 p = float3(top.x, lerp(-1.4, top.y, 1.0 - (1.0 - t / 0.7) * (1.0 - t / 0.7)), top.z);
+    float size = 0.006;
+    float3 color = float3(1.0, 0.7, 0.3) * 0.3;
+    if (t > 0.7)
+    {
+        float age = t - 0.7;
+        float y = RandomOf(c.id, 3u) * 2.0 - 1.0;
+        float a = RandomOf(c.id, 4u) * 6.2832;
+        float3 way = float3(cos(a) * sqrt(1.0 - y * y), y, sin(a) * sqrt(1.0 - y * y));
+        p = top + way * (1.0 - exp(-2.5 * age)) * (0.45 + 0.1 * RandomOf(c.id, 5u));
+        p.y -= 0.25 * age * age;
+        size = 0.026 * saturate(1.0 - age / 1.5);
+        color = 0.55 + 0.45 * cos(RandomOf(rocket, salt + 3u) * 6.2832 + float3(0.0, 2.1, 4.2));
+        color = lerp(color * color * 1.5, float3(1.5, 1.3, 1.0), exp(-age * 6.0));
+    }
+    result.positionScale = float4(p, size);
+    result.colorExtrude = float4(color, 0.0);
+    result.velocity = float4(0.0, 0.0, 0.0, 0.0);
+    return result;
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    return float4(s.albedo * 0.6, 1.0);
+}
+\end{slang}
+\shots[0.235]{pumpkin,lava,galaxy,fireworks}{Solutions 17.3, 20.5, 21.3 and 22.3.}
+\ans{4} $v=\sqrt{g/r}$, at a right angle to the direction of the center.
+\ans{6} The exact fall is $\frac12gt^2=4.905$ m. Our method gives $\frac12gt^2+\frac12gt\,\Delta t$, so it is 8.2 cm too far at 60 frames per second, and 49 cm at 10.
+
+\answers{ch23}
+\ans{2} The path is a curve such as \code{abs(root.x - sin(root.y))}. Multiply the size by a \code{smoothstep} of it.
+\ans{3} \code{push = (root - ball) / d * smoothstep(1.0, 0.3, d)}, added to the wind.
+\ans{6} In \code{ComputeInstance}, for the height of the root, and in \code{DisplaceVertex} for the ground.
+
+\answers{ch24}
+\ans{2} How red: \code{color.r - max(color.g, color.b)}. Use a \code{smoothstep} of it for the \code{lerp} between gray and color.
+\ans{5} Multiply the density by \code{smoothstep(0.4, 1.0, uv.y)} and by moving noise.
+
+\answers{ch25}
+\ans{1} The difference to the blur contains only the fine details. Adding it makes just these stronger. Darkrooms knew it as the unsharp mask.
+\ans{2} Let the radius of the blur grow with \code{abs(uv.y - 0.5)}, and raise the saturation.
+
+\answers{ch26}
+\ans{3} \code{max(box, -ball)}, with a \code{min} for the small ball. The world of a nice still life:
+
+%! carved from=ch26/temple drop=LightScene time=0
+\begin{slang}{26.3: A ball in a cube}
+float ShapeAt(float3 p, float time)
+{
+    float3 q = p - float3(0.0, 0.65, 0.0);
+    float c = cos(time * 0.5 + 0.5);
+    float s = sin(time * 0.5 + 0.5);
+    q.xz = float2(q.x * c - q.z * s, q.x * s + q.z * c);
+    return max(BoxDistance(q, float3(0.6, 0.6, 0.6), 0.04), 0.76 - length(q));
+}
+
+float WorldDistance(float3 p, float time)
+{
+    float ball = length(p - float3(0.0, 0.62 + 0.06 * sin(time * 2.0), 0.0)) - 0.36;
+    return min(min(ShapeAt(p, time), ball), p.y);
+}
+
+float3 PaintAt(float3 p, float time)
+{
+    if (p.y < 0.02)
+        return float3(0.35, 0.36, 0.4);
+    return ShapeAt(p, time) < 0.004 ? float3(0.1, 0.3, 0.4) : float3(1.0, 0.45, 0.05);
+}
+
+float3 LightScene(float3 eye, float3 ray, float time)
+{
+    float t = March(eye, ray, time);
+    if (t > 40.0)
+        return SkyAt(ray);
+    float3 p = eye + ray * t;
+    float3 normal = NormalAt(p, time);
+    float3 sun = normalize(float3(-0.5, 0.7, 0.4));
+    float direct = saturate(dot(normal, sun)) * ShadowAt(p + normal * 0.002, sun, time);
+    float open_ = OpenAt(p, normal, time);
+    float3 light = float3(1.3, 1.1, 0.85) * direct + float3(0.24, 0.3, 0.4) * (normal.y * 0.4 + 0.6) * open_;
+    float3 color = PaintAt(p, time) * light + pow(saturate(dot(normal, normalize(sun - ray))), 60.0) * direct * 0.4;
+    return lerp(SkyAt(float3(ray.x, 0.0, ray.z)), color, exp(-t * t * 0.002));
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float3 eye = float3(2.4, 1.9, 3.0);
+    float3 ray = RayAt(Centered(s.uv), eye, float3(0.0, 0.55, 0.0));
+    return float4(LightScene(eye, ray, time), 1.0);
+}
+\end{slang}
+\shot[0.32]{carved}{Solution 26.3.}
+\ans{4} Subtract something like \code{0.8 * HashOf(floor(p.xz / 2.0 + 0.5))} from the height, and shorten the steps.
+\ans{6} It is expensive along the silhouettes: rays that pass close by an object take many tiny steps.
+
+\answers{ch27}
+\ans{5} First find where the ray enters and leaves the layer, with the formula for a floor from \cref{ch13}, once for each height.
+\ans{6} Take larger steps in empty air and small ones inside. Use fewer layers of noise for the way to the sun, where nobody sees the detail.
+
+\answers{ch28}
+\ans{1} \code{pow} of a negative number is not defined, and \code{sin} is negative half of the time. For a square, write \code{x * x}.
+\ans{3} Move the digits by one column, and draw a \code{Bar} in the first if \code{value < 0.0}.
+\ans{4} At 10\,000 you see small steps, at 1\,000\,000 blocks: only a digit or two is left for the part after the point.
+\ans{5} \code{SeaOffset} calls them 5 times for each of its 10 waves, so 50 times. The position needs it once and the normal three times: 200 calls per vertex. The angle does not depend on the vertex, so 3 of the 5 could be replaced by constants.
+
+\answers{ch29}
+\ans{2} \code{color} is the mixed paint, \code{roughness} about 0.9 for moss and 0.7 for rock. The light with \code{sun} is deleted.

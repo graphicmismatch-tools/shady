@@ -1,0 +1,44 @@
+\bookchapter{glossary}{Glossary}
+
+\begin{description}[style=nextline,leftmargin=1.2em,itemsep=0.25em,font=\normalfont\bfseries]
+\item[Albedo] The color of the paint: which part of the light a surface scatters back.
+\item[Alpha] The fourth component of a color, usually how solid it is.
+\item[Ambient occlusion] Darkening of corners, where less light from the surroundings arrives.
+\item[Anti-aliasing] Smoothing of stair-steps at edges. With distances: a \code{smoothstep} that is one pixel wide.
+\item[Billboard] A flat picture that turns to the camera.
+\item[Bloom] The glow around very bright spots.
+\item[BRDF] The function that says how much light from one direction leaves in another. See \cref{ch16}.
+\item[Compute shader] A program for the GPU that calculates data, not pixels.
+\item[Culling] Not drawing what cannot be seen, such as the backs of triangles.
+\item[Depth buffer] An image that stores how far away each pixel is. It decides what is in front.
+\item[Domain warping] Feeding noise into the coordinates of other noise.
+\item[Draw call] An order to the GPU to draw something. Many small ones are slow, hence instancing.
+\item[Fragment] A pixel that a triangle covers. ``Fragment shader'' and ``pixel shader'' mean the same.
+\item[Fresnel effect] Everything reflects more at a grazing angle.
+\item[Gamma, sRGB] The way in which screens and image files store brightness. See \cref{sec:gamma}.
+\item[Gradient] The arrow that points uphill. Also: a soft transition between colors.
+\item[Hash] A function that turns a number into one that looks random, always the same.
+\item[HDR] Colors that may be brighter than 1.
+\item[Instance] One copy of a mesh out of many that are drawn at once.
+\item[Lerp] Linear interpolation, the straight way from one value to another.
+\item[Linear color] Numbers that are proportional to the amount of light. Shaders calculate with these.
+\item[Mesh] A shape made of triangles.
+\item[Mipmaps] Smaller copies of a texture for the distance.
+\item[NaN] ``Not a number'', the result of $0/0$ or the root of a negative number.
+\item[Normal] The unit vector that sticks out of a surface.
+\item[Overdraw] Drawing the same pixel several times.
+\item[Parameter, uniform] A value that is the same for all pixels, and can be set from outside.
+\item[Pass] One round of drawing. Many effects need several.
+\item[PBR] Physically based rendering.
+\item[Pipeline] The way from the mesh to the pixel: compute, vertex, rasterizer, fragment, post.
+\item[Post-processing] Shaders that work on the finished image.
+\item[Rasterizer] The part of the GPU that finds out which pixels a triangle covers.
+\item[Ray marching] Walking along a ray in steps, until something is hit.
+\item[SDF] Signed distance function: the distance to the nearest edge, negative inside.
+\item[Specular] The part of the light that is reflected directly at the surface.
+\item[Swizzle] Picking components by letters: \code{v.zyx}.
+\item[Texel] A pixel of a texture.
+\item[Tone mapping] Squeezing all brightnesses into what the screen can show.
+\item[UV] Coordinates on a surface or image, from 0 to 1.
+\item[Vertex] A corner of a triangle.
+\end{description}

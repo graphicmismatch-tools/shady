@@ -1,0 +1,309 @@
+\bookchapter{ch03}{Where am I? Coordinates and patterns}
+
+So far, all pixels gave the same answer. To draw anything, they need to know where they are. In this chapter every pixel learns its address, and you turn addresses into gradients, stripes, checkerboards, flags and tartan cloth.
+
+\section{The address of a pixel}
+
+The surface \code{s} that is handed to your function contains \code{s.uv}, a \code{float2}. It is the position on the canvas. The first number, $u$ or \code{s.uv.x}, goes from 0 at the left to 1 at the right. The second, $v$ or \code{s.uv.y}, goes from 0 at the \emph{top} to 1 at the \emph{bottom}. These are called \term{UV coordinates}. (The letters stand for nothing. $x$, $y$ and $z$ were already taken.)
+
+\begin{diagram}{UV coordinates. The origin is in the top left corner, as on a page that you read.}
+\begin{tikzpicture}[scale=3]
+  \draw[fill=accent!7,draw=ink!50] (0,0) rectangle (1,1);
+  \draw[vec,warm] (0,1) -- (1.18,1) node[right]{$u$};
+  \draw[vec,leaf] (0,1) -- (0,-0.18) node[below]{$v$};
+  \node[above left,font=\scriptsize] at (0,1) {$(0,0)$};
+  \node[above,font=\scriptsize] at (1,1) {$(1,0)$};
+  \node[left,font=\scriptsize] at (0,0) {$(0,1)$};
+  \node[right,font=\scriptsize] at (1,0) {$(1,1)$};
+  \fill (0.7,0.6) circle (0.02) node[right,font=\scriptsize]{$(0.7,\,0.4)$};
+  \draw[dashed,ink!50] (0.7,1)--(0.7,0.6)--(0,0.6);
+\end{tikzpicture}
+\end{diagram}
+
+\tutorial{Seeing coordinates}{the most useful debugging picture in shader programming.}
+
+A shader cannot print numbers. Your only output is color. So when you want to know a value, you \emph{show it as a color}.
+
+\step{Show $u$ as brightness}
+
+%! u from=canvas
+\begin{slang}[unbreakable]{u from black to white}
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    return float4(s.uv.x, s.uv.x, s.uv.x, 1.0);
+}
+\end{slang}
+
+At the left edge $u=0$, so all three colors are 0: black. At the right edge $u=1$: white.
+
+\step{Show both at once}
+Put $u$ into red and $v$ into green.
+
+%! uv from=canvas
+\begin{slang}[unbreakable]{Both coordinates as a color}
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    return float4(s.uv, 0.0, 1.0);
+}
+\end{slang}
+
+\shots[0.3]{u,uv}{Left: $u$ as brightness. Right: $u$ as red and $v$ as green.}
+
+Look at the corners of the right picture. Top left is black, $(0,0)$. Top right is red, $(1,0)$. Bottom left is green, $(0,1)$. Bottom right is yellow, $(1,1)$. You will see this picture often. Professionals use it to check that coordinates are what they think they are.
+
+\code{float4(s.uv, 0.0, 1.0)} is a small convenience: a \code{float2} and two \code{float}s make four numbers.
+
+\section{Gradients}
+
+A gradient is a \code{lerp} whose amount depends on the position.
+
+%! sky from=canvas
+\begin{slang}[unbreakable]{A sky}
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float3 zenith = float3(0.05, 0.2, 0.6);
+    float3 horizon = float3(0.9, 0.55, 0.35);
+    float3 color = lerp(zenith, horizon, s.uv.y);
+    return float4(color, 1.0);
+}
+\end{slang}
+
+At the top $v=0$, so we get the first color. At the bottom $v=1$ and we get the second. To keep the blue for longer, bend the amount: \code{s.uv.y * s.uv.y}, or \code{pow(s.uv.y, 3.0)}. For numbers between 0 and 1, a power greater than 1 pushes the values down while 0 and 1 stay where they are.
+
+%! sky2 from=sky
+\begin{slang}[unbreakable]{The orange stays near the horizon}
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float3 zenith = float3(0.05, 0.2, 0.6);
+    float3 horizon = float3(0.9, 0.55, 0.35);
+    float3 color = lerp(zenith, horizon, pow(s.uv.y, 3.0));
+    return float4(color, 1.0);
+}
+\end{slang}
+\shots[0.3]{sky,sky2}{A gradient, and the same gradient with its amount raised to the third power.}
+
+\section{Hard edges: step}
+
+For a sharp edge we need a yes-or-no answer. The function \code{step(edge, x)} gives 0 when $x$ is below the edge, and 1 from the edge on.
+
+\begin{diagram}{\texttt{step} jumps at the edge. \texttt{smoothstep} takes a smooth path between two edges.}
+\begin{tikzpicture}
+\begin{axis}[book,name=a,xmin=0,xmax=1.1,ymin=0,ymax=1.25,title={step(0.5, x)},xtick={0,0.5,1},ytick={0,1}]
+\addplot[accent,very thick] coordinates {(0,0)(0.5,0)}; \addplot[accent,very thick] coordinates {(0.5,1)(1,1)}; \addplot[accent,dashed] coordinates {(0.5,0)(0.5,1)};
+\end{axis}
+\begin{axis}[book,at={($(a.east)+(1.6cm,0)$)},anchor=west,xmin=0,xmax=1.1,ymin=0,ymax=1.25,title={smoothstep(0.3, 0.7, x)},xtick={0,0.3,0.7,1},ytick={0,1},domain=0.3:0.7]
+\curve{((x-0.3)/0.4)^2*(3-2*(x-0.3)/0.4)}
+\addplot[accent,very thick] coordinates {(0,0)(0.3,0)}; \addplot[accent,very thick] coordinates {(0.7,1)(1,1)};
+\end{axis}
+\end{tikzpicture}
+\end{diagram}
+
+Why not write \code{if}? You can. But \code{step} gives a \emph{number}, and with numbers we can calculate:
+
+\begin{center}\small
+\begin{tabular}{ll}
+\toprule
+\textbf{You want} & \textbf{With masks $a$ and $b$ that are 0 or 1}\\
+\midrule
+$a$ and $b$ & \code{a * b}, which is 1 only if both are\\
+$a$ or $b$ & \code{max(a, b)}\\
+not $a$ & \code{1.0 - a}\\
+$a$ but not $b$ & \code{a * (1.0 - b)}\\
+exactly one of them & \code{abs(a - b)}\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+A number between 0 and 1 that says \emph{where} something should happen is called a \term{mask}. The pattern ``make a mask, then \code{lerp} with it'' is in nearly every shader in this book.
+
+\begin{maths}{smoothstep}
+We want a curve that is 0 at $x=a$, 1 at $x=b$, and flat at both ends so that no corner is visible. First scale $x$ to run from 0 to 1, and cut off the rest:
+\[ t=\operatorname{saturate}\!\left(\frac{x-a}{b-a}\right). \]
+Then use $3t^2-2t^3$. Check: $t=0$ gives $0$, $t=1$ gives $3-2=1$. Its slope is the derivative $6t-6t^2=6t(1-t)$, which is 0 at both ends. It is the simplest polynomial that does this.
+\end{maths}
+
+\tutorial{A flag}{the flag of Denmark: one mask for each bar, combined into a cross.}
+
+\step{A function for a bar}
+We need to know if a value lies between two limits. We will need that twice, so it deserves a function of its own. Put it \emph{above} \code{ComputeInstance}, the first function in the portable section. All helper functions in this book go there, since a function has to be known before it is used.
+
+%! flag_bar from=canvas
+\begin{slang}[unbreakable]{A vertical bar}
+// 1 where low <= x < high, else 0.
+float Band(float x, float low, float high)
+{
+    return step(low, x) * (1.0 - step(high, x));
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float bar = Band(s.uv.x, 0.3, 0.45);
+    return float4(bar, bar, bar, 1.0);
+}
+\end{slang}
+
+Read \code{Band} as ``past the low edge, and not yet past the high edge''. Multiplication is the \emph{and}.
+
+\step{Add the second bar}
+A cross is one bar \emph{or} the other: \code{max}.
+
+%! flag_cross from=flag_bar
+\begin{slang}[unbreakable]{Two bars make a cross}
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float vertical = Band(s.uv.x, 0.3, 0.45);
+    float horizontal = Band(s.uv.y, 0.425, 0.575);
+    float cross_ = max(vertical, horizontal);
+    return float4(cross_, cross_, cross_, 1.0);
+}
+\end{slang}
+
+The name ends with an underscore because \code{cross} is already the name of a built-in function.
+
+\step{Use the mask to pick colors}
+
+%! flag from=flag_cross
+\begin{slang}[unbreakable]{The finished flag}
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float vertical = Band(s.uv.x, 0.3, 0.45);
+    float horizontal = Band(s.uv.y, 0.425, 0.575);
+    float cross_ = max(vertical, horizontal);
+    float3 red = float3(0.6, 0.01, 0.03);
+    float3 white = float3(0.9, 0.9, 0.9);
+    return float4(lerp(red, white, cross_), 1.0);
+}
+\end{slang}
+\shots[0.28]{flag_bar,flag_cross,flag}{One mask, two masks combined, and the mask used to choose between colors.}
+
+\begin{tryit}
+Make the flag of Norway: a thinner dark blue cross on top of the white one. You need two more bands and one more \code{lerp}.
+\end{tryit}
+
+\section{Repetition: frac}
+
+\code{frac(x)} is the part of $x$ behind the decimal point: \code{frac(3.7)} is $0.7$. While $x$ rises steadily, \code{frac(x)} climbs from 0 to 1, falls back to 0 and starts again.
+
+\begin{diagram}{\texttt{frac(4x)}. The 0 to 1 range has been cut into four pieces that all run from 0 to 1. The number of the piece is \texttt{floor(4x)}.}
+\begin{tikzpicture}\begin{axis}[book,width=9cm,xmin=0,xmax=1.08,ymin=0,ymax=1.25,xtick={0,0.25,0.5,0.75,1},ytick={0,1}]
+\foreach \k in {0,1,2,3} {\edef\t{\noexpand\addplot[accent,very thick] coordinates {(\k/4,0)(\k/4+0.25,1)};}\t}
+\foreach \k in {0,1,2,3} {\edef\t{\noexpand\node[font=\noexpand\scriptsize,warm] at (axis cs:\k/4+0.125,1.12) {\k};}\t}
+\end{axis}\end{tikzpicture}
+\end{diagram}
+
+This is the secret of repetition. If you can draw something once in the range 0 to 1, \code{frac} draws it many times for free. Its partner \code{floor(x)} is the whole number below $x$, and tells you \emph{which} copy you are in.
+
+\tutorial{From stripes to tartan}{stripes, a checkerboard, and a woven cloth.}
+
+\step{Stripes}
+Multiply $u$ by the number of stripes, take \code{frac}, and cut at one half.
+
+%! stripes from=canvas
+\begin{slang}[unbreakable]{Eight stripes}
+// ---- Params ----
+float _Count; // @param 8.0 range(1, 40)
+// ---- Functions ----
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float stripe = step(0.5, frac(s.uv.x * _Count));
+    return float4(lerp(float3(0.9, 0.85, 0.7), float3(0.55, 0.08, 0.1), stripe), 1.0);
+}
+\end{slang}
+
+Add \code{+ time} inside the \code{frac} and they move. For diagonal stripes, use \code{s.uv.x + s.uv.y} in place of \code{s.uv.x}: that sum is constant along lines that slope at 45 degrees.
+
+%! stripes_diagonal from=stripes
+\begin{slang}[unbreakable]{Diagonal and moving}
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float stripe = step(0.5, frac((s.uv.x + s.uv.y) * _Count * 0.5 + time * 0.5));
+    return float4(lerp(float3(0.9, 0.85, 0.7), float3(0.55, 0.08, 0.1), stripe), 1.0);
+}
+\end{slang}
+
+\step{A checkerboard}
+On a chessboard, a square is dark if its column number plus its row number is even. The numbers come from \code{floor}, and ``even or odd'' comes from halving: an even number divided by 2 leaves nothing, an odd one leaves $0.5$.
+
+%! checker from=stripes
+\begin{slang}[unbreakable]{A checkerboard}
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 cell = floor(s.uv * _Count);
+    float odd = frac((cell.x + cell.y) * 0.5) * 2.0; // 0 or 1
+    float3 color = lerp(float3(0.9, 0.85, 0.7), float3(0.15, 0.1, 0.08), odd);
+    return float4(color, 1.0);
+}
+\end{slang}
+\shots[0.28]{stripes,stripes_diagonal,checker}{Three patterns from \code{frac} and \code{floor}.}
+
+\step{Threads}
+Tartan is woven: colored threads run across and along, and where they cross you see a mix. We describe the colors \emph{once}, as stripes along one direction, and use the same function for both.
+
+%! tartan_warp from=canvas
+\begin{slang}{The sequence of colored threads}
+// ---- Params ----
+float _Repeat; // @param 3.0 range(1, 10)
+// ---- Functions ----
+float Band(float x, float low, float high)
+{
+    return step(low, x) * (1.0 - step(high, x));
+}
+
+// The color of the thread at position x. The pattern repeats after 1.
+float3 ThreadColor(float x)
+{
+    float p = frac(x);
+    float3 color = float3(0.45, 0.02, 0.03);                                     // red
+    color = lerp(color, float3(0.01, 0.12, 0.06), Band(p, 0.30, 0.55));          // green
+    color = lerp(color, float3(0.01, 0.02, 0.10), Band(p, 0.55, 0.80));          // navy
+    color = lerp(color, float3(0.80, 0.65, 0.15), Band(p, 0.13, 0.16));          // yellow line
+    color = lerp(color, float3(0.80, 0.80, 0.75), Band(p, 0.66, 0.69));          // white line
+    return color;
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    return float4(ThreadColor(s.uv.x * _Repeat), 1.0);
+}
+\end{slang}
+
+Each \code{lerp} paints over what was there before, as with real paint. The order matters.
+
+\step{Weave them}
+In a twill weave, a thread goes over two and under two, shifted by one in each row. That gives diagonal ridges. We decide for every pixel which thread is on top, with a fine diagonal stripe:
+
+%! tartan from=tartan_warp
+\begin{slang}[unbreakable]{Tartan}
+// ---- Params ----
+float _Threads; // @param 120.0 range(20, 300)
+// ---- Functions ----
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float3 along = ThreadColor(s.uv.x * _Repeat);
+    float3 across = ThreadColor(s.uv.y * _Repeat);
+    float2 thread = floor(s.uv * _Threads);
+    float onTop = step(0.5, frac((thread.x + thread.y) * 0.25)); // two over, two under
+    return float4(lerp(along, across, onTop), 1.0);
+}
+\end{slang}
+%= tartan_close from=tartan p._Repeat=1 p._Threads=36
+\shots[0.3]{tartan_warp,tartan,tartan_close}{The colored threads, the woven cloth, and a close look at the weave.}
+
+You just made a texture without any image file. It never gets blurry, it can have any size, and all of its colors can be sliders. This way of working is called \term{procedural} texturing.
+
+\begin{recap}
+  \item \code{s.uv} is the position on the canvas: $(0,0)$ at the top left, $(1,1)$ at the bottom right.
+  \item To see a value, show it as a color.
+  \item \code{step} makes hard masks, \code{smoothstep} soft ones. Multiply means \emph{and}, \code{max} means \emph{or}.
+  \item \code{frac} repeats, \code{floor} counts the repetitions.
+  \item Put anything that you use twice into a function, above the code that uses it.
+\end{recap}
+
+\begin{exercises}
+  \item Draw a frame: a colored border of width 0.1 around the whole canvas.
+  \item Draw the French flag, and then a flag with seven horizontal stripes of alternating colors.
+  \item Make a checkerboard with 8 columns and 4 rows.
+  \item Give the stripes soft edges with \code{smoothstep}. One edge is easy. How do you get both soft?
+  \item Make a brick wall: every second row is shifted by half a brick. Hint: compute the row first, then add to \code{x}.
+  \item Design your own tartan with four colors, and expose the two main ones as parameters.
+\end{exercises}

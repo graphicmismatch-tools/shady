@@ -1,0 +1,12 @@
+/figures/
+*.aux
+*.fdb_latexmk
+*.fls
+*.idx
+*.ilg
+*.ind
+*.listing
+*.log
+*.out
+*.toc
+__pycache__/

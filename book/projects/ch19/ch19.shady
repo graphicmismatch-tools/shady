@@ -1,0 +1,115 @@
+{
+ "shady": 2,
+ "active": 0,
+ "shaders": [
+  {
+   "shader": "caustic.slang",
+   "mesh": "Quad",
+   "subdivision": 0,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0,
+    0,
+    1.18
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ],
+   "time": 3
+  },
+  {
+   "shader": "pool.slang",
+   "mesh": "Quad",
+   "subdivision": 0,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0,
+    0,
+    1.18
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ],
+   "time": 3
+  },
+  {
+   "shader": "sea1.slang",
+   "mesh": "Plane",
+   "subdivision": 4,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0.5,
+    0.22,
+    3.0
+   ],
+   "clearColor": [
+    0.62,
+    0.75,
+    0.85
+   ],
+   "scale": 6,
+   "time": 2,
+   "baseColor": [
+    0.1,
+    0.42,
+    0.55,
+    1
+   ]
+  },
+  {
+   "shader": "sea2.slang",
+   "mesh": "Plane",
+   "subdivision": 4,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0.5,
+    0.22,
+    3.0
+   ],
+   "clearColor": [
+    0.62,
+    0.75,
+    0.85
+   ],
+   "scale": 6,
+   "time": 2,
+   "baseColor": [
+    0.02,
+    0.14,
+    0.2,
+    1
+   ]
+  },
+  {
+   "shader": "beach.slang",
+   "mesh": "Quad",
+   "subdivision": 0,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0,
+    0,
+    1.18
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ],
+   "time": 1.2
+  }
+ ]
+}

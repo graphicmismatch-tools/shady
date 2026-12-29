@@ -1,0 +1,275 @@
+\bookchapter{ch12}{Moving vertices}
+
+So far you colored surfaces. Now you change their \emph{shape}. The vertex stage runs for every corner of every triangle, and whatever position it returns is where the corner ends up. You will make waves, twist towers, wave flags, and turn a ball into a slimy creature.
+
+\section{The vertex function}
+
+This is what the template contains:
+
+\begin{snippet}
+float3 DisplaceVertex(ShadyVertex v, float time)
+{
+    return v.position;
+}
+\end{snippet}
+
+It receives a corner and returns its position. \code{v} contains \code{position}, \code{normal}, \code{uv}, the number \code{id} of the instance, and \code{extrude}, which is the control \code{_ExtrudeAmount}. All of it is in \term{object space}: the origin is the middle of the object.
+
+\begin{pitfall}[You can only move what is there]
+A cube has corners only at its corners. If you want a bend in the middle of a side, there has to be a vertex. Raise \ui{Subdivision} to split the triangles into smaller ones, and turn on \ui{Wireframe} to see them.
+\end{pitfall}
+
+\tutorial{A sea in five lines}{a plane with waves that are lit correctly.}
+
+\step{Raise the ground}
+Choose the mesh \ui{Plane}, \ui{Subdivision} 2, and set \code{_Scale} to 3. The plane lies flat, so up is $y$. The new height is a wave that depends on $x$, $z$ and the time.
+
+%! waves1 from=ball mesh=Plane scale=3 cam=0.6,0.35,3.4 time=1 color=[0.1,0.45,0.6,1]
+\begin{slang}[unbreakable]{Waves, but something is wrong}
+// ---- Params ----
+float _Height; // @param 0.05 range(0, 0.2)
+// ---- Functions ----
+float3 DisplaceVertex(ShadyVertex v, float time)
+{
+    float3 p = v.position;
+    p.y += _Height * sin(p.x * 14.0 + time * 2.0) * cos(p.z * 11.0 + time);
+    return p;
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float3 normal = normalize(s.normal);
+    float3 sun = normalize(float3(0.4, 0.6, -0.5));
+    float light = 0.15 + 0.85 * saturate(dot(normal, sun));
+    float highlight = pow(saturate(dot(normal, normalize(sun + s.view))), 80.0);
+    return float4(s.albedo * light + highlight * 0.7, 1.0);
+}
+\end{slang}
+
+The outline moves, but the surface looks flat, as if printed. The \emph{normals} still point straight up. We moved the corners but did not tell the light.
+
+\step{Find the new normal}
+
+\begin{maths}{the slope of a hill}
+Stand on a hill with the height $h(x,z)$. Take one small step $e$ in the direction of $x$, and one in the direction of $z$. The two arrows
+\[ \vv a=(e,\;h(x+e,z)-h(x,z),\;0),\qquad \vv b=(0,\;h(x,z+e)-h(x,z),\;e) \]
+both lie (nearly) in the surface. The normal is perpendicular to both, so it is their cross product: $\hatv n=\operatorname{normalize}(\vv b\times\vv a)$. For $e\to0$ the differences divided by $e$ become the \term{derivatives} of $h$. Using a small but finite step is called the method of \term{finite differences}. It works for \emph{any} function, even if you cannot differentiate it.
+\end{maths}
+
+The following function does this for every displacement, not only for heights. It moves two points beside the vertex too, and looks at the triangle that they form with it. You can copy it into each of your shaders without changes. (It is also in Shady's Example template.)
+
+%! waves2 from=waves1
+\begin{slang}[unbreakable]{The normal of any displaced surface}
+float3 DisplaceNormal(ShadyVertex v, float time)
+{
+    float3 side = abs(v.normal.y) < 0.9 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
+    float3 tangent = normalize(cross(side, v.normal));
+    float3 bitangent = cross(v.normal, tangent);
+    float3 center = DisplaceVertex(v, time);
+    ShadyVertex a = v;
+    ShadyVertex b = v;
+    a.position += tangent * 0.002;
+    b.position += bitangent * 0.002;
+    float3 n = cross(DisplaceVertex(a, time) - center, DisplaceVertex(b, time) - center);
+    return dot(n, n) > 0.0 ? normalize(n) : v.normal;
+}
+\end{slang}
+\shots[0.42]{waves1,waves2}{The same shape without and with correct normals.}
+
+Shady calls \code{DisplaceNormal} once per vertex and hands the result to your fragment shader as \code{s.normal}. The first two lines find two directions in the surface: \code{cross} with \emph{any} direction that is not parallel to the normal gives one, and a second \cref{ch10}-style cross product gives the other.
+
+\section{Bending, twisting, inflating}
+
+Anything that moves points is a deformation. Here are the classics. They all start from the cube and use the normal function above.
+
+%! twist from=waves2 mesh=Cube sub=5 scale=1 cam=0.7,0.35,2.6 time=0.9 color=[0.95,0.6,0.15,1] drop=_Height
+\begin{slang}{Twist}
+// ---- Params ----
+float _Twist; // @param 2.2 range(-6, 6)
+// ---- Functions ----
+float2 RotateBy(float2 p, float angle)
+{
+    float c = cos(angle);
+    float s = sin(angle);
+    return float2(p.x * c - p.y * s, p.x * s + p.y * c);
+}
+
+float3 DisplaceVertex(ShadyVertex v, float time)
+{
+    float3 p = v.position;
+    p.xz = RotateBy(p.xz, p.y * _Twist * sin(time));       // the higher, the further
+    return p;
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float3 normal = normalize(s.normal);
+    float3 sun = normalize(float3(0.4, 0.8, 0.5));
+    float light = 0.25 + 0.75 * saturate(dot(normal, sun));
+    float highlight = pow(saturate(dot(normal, normalize(sun + s.view))), 60.0);
+    return float4(s.albedo * light + highlight * 0.3, 1.0);
+}
+\end{slang}
+
+%! taper from=twist
+\begin{slang}[unbreakable]{Taper and bend}
+float3 DisplaceVertex(ShadyVertex v, float time)
+{
+    float3 p = v.position;
+    float up = p.y + 0.5;                                  // 0 at the bottom, 1 at the top
+    p.xz *= lerp(1.0, 0.35, up);                           // thinner towards the top
+    p.x += up * up * 0.45 * sin(time * 1.7);               // bends like a blade of grass
+    return p;
+}
+\end{slang}
+
+%! morph from=twist time=1.05
+\begin{slang}[unbreakable]{From cube to ball}
+float3 DisplaceVertex(ShadyVertex v, float time)
+{
+    float3 ball = normalize(v.position) * 0.6;
+    return lerp(v.position, ball, 0.5 - 0.5 * cos(time * 2.0));
+}
+\end{slang}
+\shots[0.31]{twist,taper,morph}{Twist, taper with a bend, and a cube on its way to becoming a ball.}
+
+The bend uses \code{up * up}, a parabola: the foot stays put, and the further up, the more it leans. We come back to this in \cref{ch22}, with a few thousand blades of grass.
+
+\begin{pitfall}[Cracks]
+A cube has \emph{three} vertices at each corner, one for each side, all with different normals. Move them along their \emph{normals} and they separate: the cube bursts open. Move them by something that is the same for all three, such as their position, and it stays closed.
+\end{pitfall}
+
+\tutorial{A flag in the wind}{cloth that is fixed at the pole and flutters more towards the free end.}
+
+\step{Fix one side}
+Take the \ui{Quad} with \ui{Subdivision} 5. \code{v.uv.x} is 0 at the pole and 1 at the free end. Use it as the amplitude of the wave, and the pole side cannot move.
+
+\step{Travelling waves}
+The waves run from the pole outwards, so the time is \emph{subtracted}. A second, slanted wave breaks the regularity. As a last touch, cloth that moves sideways cannot also keep its full width, so we pull the end in a little.
+
+%! flag from=twist mesh=Quad sub=5 cam=0.35,0.15,1.5 time=1.3 drop=_Twist,RotateBy color=[1,1,1,1]
+\begin{slang}{A waving flag}
+// ---- Params ----
+float _Wind; // @param 0.1 range(0, 0.25)
+// ---- Functions ----
+float3 DisplaceVertex(ShadyVertex v, float time)
+{
+    float3 p = v.position;
+    float x = p.x + 0.5;                                   // 0 at the pole
+    float free = x * (2.0 - x);
+    float wave = sin(x * 9.0 - time * 6.0) + 0.5 * sin(x * 15.0 + p.y * 5.0 - time * 9.0);
+    p.z += wave * _Wind * free;
+    p.x -= 0.6 * _Wind * free * (1.0 + 0.3 * sin(time * 6.0));
+    p.y = p.y * 0.62 - 0.08 * x * x * (1.0 - _Wind);       // hangs a little
+    return p;
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float3 normal = normalize(s.normal);
+    if (dot(normal, s.view) < 0.0)
+        normal = -normal;                                  // we may be looking at the back
+    float2 p = s.uv;
+    float3 cloth = p.y < 0.3333 ? float3(0.85, 0.1, 0.08) : (p.y < 0.6667 ? float3(0.9, 0.9, 0.85) : float3(0.05, 0.2, 0.55));
+    float2 q = (p - 0.5) * float2(1.6, 1.0);
+    cloth = lerp(cloth, float3(0.95, 0.65, 0.05), 1.0 - smoothstep(0.1, 0.105, length(q)));
+    float3 sun = normalize(float3(-0.5, 0.6, 0.7));
+    float light = 0.3 + 0.75 * saturate(dot(normal, sun));
+    return float4(cloth * light, 1.0);
+}
+\end{slang}
+
+\tutorial{A slimy creature}{a ball that wobbles, with noise, a wet shine and a face-changing slider.}
+
+\step{Move along the normal}
+On a ball, neighboring vertices share their normals, so moving along the normal is safe. Three-dimensional noise at the vertex, with time added, gives lumps that crawl.
+
+%! slime from=ch10/carved mesh=Sphere sub=4 cam=0.7,0.3,2.1 time=2 color=[0.25,0.8,0.15,1]
+\begin{slang}{Slime}
+// ---- Params ----
+float _Lumps; // @param 0.3 range(0, 0.6)
+float _Size;  // @param 3.5 range(1, 10)
+// ---- Functions ----
+float LumpAt(float3 p, float time)
+{
+    float big = NoiseAt3(p * _Size + float3(0.0, -time * 0.8, time * 0.3));
+    float small = NoiseAt3(p * _Size * 2.3 + float3(0.0, -time * 1.2, 5.0));
+    return (big + 0.35 * small - 0.6) * _Lumps;
+}
+
+float3 DisplaceVertex(ShadyVertex v, float time)
+{
+    return v.position * (1.0 + 2.0 * LumpAt(v.position, time));
+}
+
+float3 DisplaceNormal(ShadyVertex v, float time)
+{
+    float3 side = abs(v.normal.y) < 0.9 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
+    float3 tangent = normalize(cross(side, v.normal));
+    float3 bitangent = cross(v.normal, tangent);
+    float3 center = DisplaceVertex(v, time);
+    ShadyVertex a = v;
+    ShadyVertex b = v;
+    a.position += tangent * 0.002;
+    b.position += bitangent * 0.002;
+    float3 n = cross(DisplaceVertex(a, time) - center, DisplaceVertex(b, time) - center);
+    return dot(n, n) > 0.0 ? normalize(n) : v.normal;
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float3 normal = normalize(s.normal);
+    float3 sun = normalize(float3(0.4, 0.8, 0.5));
+    // the same as in the vertex stage
+    float lump = LumpAt(s.objectPosition, time) / max(_Lumps, 0.001);
+    float wrapped = saturate((dot(normal, sun) + 0.5) / 1.5);
+    float grazing = 1.0 - saturate(dot(normal, s.view));
+
+    float3 color = lerp(s.albedo * float3(0.15, 0.35, 0.3), s.albedo * 1.2, smoothstep(-0.4, 0.4, lump)) * (0.15 + wrapped);
+    color += float3(0.6, 1.0, 0.3) * pow(grazing, 3.0) * 0.4;
+    color += pow(saturate(dot(normal, normalize(sun + s.view))), 150.0) * 1.2;       // wet
+    color += pow(saturate(dot(normal, normalize(float3(-0.6, 0.5, 0.3) + s.view))), 300.0) * 0.6;
+    return float4(color, 1.0);
+}
+\end{slang}
+
+\step{Color by height}
+\code{s.objectPosition} is the position \emph{before} the displacement. So the fragment shader can ask \code{LumpAt} the same question as the vertex shader and gets the same answer. Hills are light, valleys dark.
+%= slime_calm from=slime p._Lumps=0.12
+%= slime_wild from=slime p._Lumps=0.5 p._Size=5
+\shots[0.31]{flag,slime,slime_wild}{A flag, the creature, and the creature in a worse mood.}
+
+\section{Vertex or fragment?}
+
+The slime could compute its color in the vertex stage too, and let the GPU blend it. When do you do what?
+
+\begin{center}\small
+\begin{tabularx}{\linewidth}{lXX}
+\toprule
+ & \textbf{Vertex stage} & \textbf{Fragment stage}\\
+\midrule
+Runs & once per vertex, thousands & once per pixel, millions\\
+Can & change the shape & change the color\\
+Detail & as fine as the mesh & as fine as the screen\\
+Best for & large, smooth motion & everything that you want to see sharply\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Large shapes in the vertex stage, small bumps in the fragment stage as fake normals (\cref{ch15}): this division of labor is behind almost every surface in a modern game.
+
+\begin{recap}
+  \item \code{DisplaceVertex} returns the new position of a corner, in object space.
+  \item New shape, new normals. \code{DisplaceNormal} with finite differences works for every deformation.
+  \item Subdivision provides the vertices that you need for smooth bends.
+  \item \code{s.objectPosition} is the position before displacement, which keeps colors and shapes in step.
+\end{recap}
+
+\begin{exercises}
+  \item Let a cube breathe: larger and smaller, twice as fast in as out.
+  \item Drop a stone into the plane: a ring-shaped wave that travels outwards and fades.
+  \item Build a heart that beats. Bend the ball into a heart shape first (raise $y$ with $|x|$, pinch the bottom).
+  \item Make a jellyfish: the lower half of a ball, opened up, whose edge pulses.
+  \item Turn a \ui{Plane} into a cylinder: use $x$ as an angle. Then let a slider unroll it like a carpet.
+  \item Work out the normal of the plane with the height $A\sin(kx)$ exactly, using the derivative, and compare it with the finite differences.
+\end{exercises}

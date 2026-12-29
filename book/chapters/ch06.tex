@@ -1,0 +1,417 @@
+\bookchapter{ch06}{Moving, turning and repeating}
+
+You can draw shapes. In this chapter you move, scale and rotate them, fill the canvas with copies, bend it into circles, and end up with a clock, a radar screen, a kaleidoscope and an endless maze.
+
+\section{You move the paper}
+
+In \cref{ch04} we moved a circle by subtracting from \code{p}. This is worth repeating because it feels backwards: the shape function never changes. We change the question that the pixel asks.
+
+\begin{center}\small
+\begin{tabular}{lll}
+\toprule
+\textbf{To the shape} & \textbf{To the coordinates} & \textbf{In code}\\
+\midrule
+Move by $\vv t$ & subtract $\vv t$ & \code{p - t}\\
+Make $k$ times larger & divide by $k$ & \code{p / k}, then multiply the distance by \code{k}\\
+Turn by an angle $a$ & turn by $-a$ & \code{RotateBy(p, -a)}\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{maths}{rotation}
+Take the point $(1,0)$ and turn it by the angle $a$ around the origin. By the definition of sine and cosine it lands on $(\cos a,\sin a)$. The point $(0,1)$ is a quarter turn ahead and lands on $(-\sin a,\cos a)$.
+
+Every point is a mix of the two: $(x,y)=x\,(1,0)+y\,(0,1)$. A rotation does not distort anything, so the mix stays the same with the turned arrows:
+\[ x\,(\cos a,\sin a)+y\,(-\sin a,\cos a)=\bigl(x\cos a-y\sin a,\;\;x\sin a+y\cos a\bigr). \]
+That is the whole formula, and it is all that a \term{rotation matrix} contains.
+\end{maths}
+
+\begin{diagram}{Turning the two basic arrows is enough to know where every point goes.}
+\begin{tikzpicture}[scale=1.5]
+  \draw[ink!25] (0,0) circle(1); \draw[->,ink!50] (-1.2,0)--(1.4,0); \draw[->,ink!50] (0,-0.4)--(0,1.4);
+  \draw[vec,ink!40] (0,0)--(1,0); \draw[vec,ink!40] (0,0)--(0,1);
+  \draw[vec,warm] (0,0)--(30:1) node[right]{$(\cos a,\sin a)$}; \draw[vec,leaf] (0,0)--(120:1) node[left]{$(-\sin a,\cos a)$};
+  \draw (0.45,0) arc(0:30:0.45); \node at (15:0.58){$a$}; \draw (0,0.45) arc(90:120:0.45); \node at (105:0.58){$a$};
+\end{tikzpicture}
+\end{diagram}
+
+\tutorial{A clock}{an analog clock with three hands that really runs.}
+
+\step{The face}
+A row of helper functions from \cref{ch04} and one new one, \code{RotateBy}. The twelve marks come from drawing \emph{one} mark in a loop, each time with the paper turned by a twelfth of a circle.
+
+%! clock1 from=canvas
+\begin{slang}{The face of the clock}
+float2 Centered(float2 uv)
+{
+    return float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+}
+
+float Fill(float d)
+{
+    float pixel = fwidth(d);
+    return 1.0 - smoothstep(-pixel, pixel, d);
+}
+
+// Turns p around the origin, counter-clockwise, by an angle in radians.
+float2 RotateBy(float2 p, float angle)
+{
+    float c = cos(angle);
+    float s = sin(angle);
+    return float2(p.x * c - p.y * s, p.x * s + p.y * c);
+}
+
+float BoxDistance(float2 p, float2 halfSize)
+{
+    float2 q = abs(p) - halfSize;
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);
+}
+
+float3 ClockFace(float2 p)
+{
+    float3 color = float3(0.12, 0.22, 0.3);
+    float d = length(p) - 0.85;
+    color = lerp(color, float3(0.75, 0.55, 0.2), Fill(d - 0.06));
+    color = lerp(color, float3(0.95, 0.93, 0.88), Fill(d));
+    float marks = 1000.0;
+    for (int i = 0; i < 12; i++)
+    {
+        float2 q = RotateBy(p, float(i) * 6.2832 / 12.0);
+        float isLong = frac(float(i) / 3.0) < 0.1 ? 1.0 : 0.0;       // every third one
+        marks = min(marks, BoxDistance(q - float2(0.0, 0.74), float2(0.012 + 0.012 * isLong, 0.04 + 0.03 * isLong)));
+    }
+    return lerp(color, float3(0.1, 0.1, 0.12), Fill(marks));
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    return float4(ClockFace(Centered(s.uv)), 1.0);
+}
+\end{slang}
+
+\step{The hands}
+A hand is a box that points up from the center. To let it point at a time, turn the paper. Clock hands move clockwise, and turning the shape clockwise means turning the coordinates counter-clockwise, so the angle is positive here.
+
+How far? The second hand needs $2\pi$ for 60 seconds, the minute hand $2\pi$ for 3600, the hour hand $2\pi$ for $43\,200$.
+
+%! clock2 from=clock1
+\begin{slang}[unbreakable]{Hands that tell the time}
+// ---- Params ----
+float _StartHour; // @param 10.15 range(0, 12)
+// ---- Functions ----
+float HandDistance(float2 p, float angle, float reach, float width)
+{
+    float2 q = RotateBy(p, angle);
+    return BoxDistance(q - float2(0.0, reach * 0.5 - 0.06), float2(width, reach * 0.5 + 0.06));
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 p = Centered(s.uv);
+    float seconds = _StartHour * 3600.0 + time;
+    float turn = 6.2832;
+    float3 color = ClockFace(p);
+    float3 black = float3(0.05, 0.05, 0.07);
+    color = lerp(color, black, Fill(HandDistance(p, turn * frac(seconds / 43200.0), 0.42, 0.03)));
+    color = lerp(color, black, Fill(HandDistance(p, turn * frac(seconds / 3600.0), 0.65, 0.02)));
+    color = lerp(color, float3(0.8, 0.05, 0.05), Fill(HandDistance(p, turn * frac(seconds / 60.0), 0.7, 0.008)));
+    color = lerp(color, float3(0.8, 0.05, 0.05), Fill(length(p) - 0.04));
+    return float4(color, 1.0);
+}
+\end{slang}
+
+\step{Tick}
+A real second hand jumps. Use \code{floor(seconds)} for it. For a tiny overshoot after each jump, add a wobble that dies out within the second: with $x$ as the fraction of the second, $e^{-12x}\cos(40x)$ starts at 1 and swings to rest.
+
+%! clock3 from=clock2 time=22.3
+\begin{slang}[unbreakable]{A second hand that ticks}
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 p = Centered(s.uv);
+    float seconds = _StartHour * 3600.0 + time;
+    float x = frac(time);
+    float ticking = floor(time) + 1.0 - exp(-12.0 * x) * cos(40.0 * x);
+    float turn = 6.2832;
+    float3 color = ClockFace(p);
+
+    float2 q = p + float2(-0.02, 0.03);  // the same hands as a soft shadow
+    float shade = min(HandDistance(q, turn * frac(seconds / 43200.0), 0.42, 0.03), HandDistance(q, turn * frac(seconds / 3600.0), 0.65, 0.02));
+    color *= 1.0 - 0.35 * (1.0 - smoothstep(-0.02, 0.04, shade));
+
+    float3 black = float3(0.05, 0.05, 0.07);
+    color = lerp(color, black, Fill(HandDistance(p, turn * frac(seconds / 43200.0), 0.42, 0.03)));
+    color = lerp(color, black, Fill(HandDistance(p, turn * frac(seconds / 3600.0), 0.65, 0.02)));
+    color = lerp(color, float3(0.8, 0.05, 0.05), Fill(HandDistance(p, turn * frac(ticking / 60.0), 0.7, 0.008)));
+    color = lerp(color, float3(0.8, 0.05, 0.05), Fill(length(p) - 0.04));
+    return float4(color, 1.0);
+}
+\end{slang}
+\shots[0.3]{clock1,clock2,clock3}{Face, hands, and the finished clock.}
+
+\section{Tiles that are not all alike}
+
+\code{frac} repeats a drawing. \code{floor} tells the copies apart. Together they turn one shape into a crowd in which each member behaves a little differently.
+
+\tutorial{A dancing grid}{a hundred shapes from one, each with its own size, turn and color.}
+
+\step{One shape per cell}
+
+%! tiles1 from=clock1 drop=ClockFace
+\begin{slang}[unbreakable]{A grid of boxes}
+// ---- Params ----
+float _Cells; // @param 10.0 range(1, 40)
+// ---- Functions ----
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 grid = s.uv * _Cells;
+    float2 cell = floor(grid);              // which cell: (0, 0), (1, 0), ...
+    float2 p = frac(grid) * 2.0 - 1.0;      // where in the cell: -1 to 1
+    float d = BoxDistance(p, float2(0.5, 0.5));
+    return float4(lerp(float3(0.02, 0.02, 0.05), float3(0.2, 0.7, 0.9), Fill(d)), 1.0);
+}
+\end{slang}
+
+\step{Make the cell number matter}
+Let the distance of the \emph{cell} from the middle decide the phase of a wave. Now a ripple runs through the crowd.
+
+%! tiles2 from=tiles1 time=1.5
+\begin{slang}[unbreakable]{A ripple through the grid}
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 grid = s.uv * _Cells;
+    float2 cell = floor(grid);
+    float2 p = frac(grid) * 2.0 - 1.0;
+
+    float far = length(cell + 0.5 - _Cells * 0.5);
+    float wave = 0.5 + 0.5 * sin(far * 0.9 - time * 3.0);
+    float2 q = RotateBy(p, wave * 1.5708);
+    float d = BoxDistance(q, float2(1.0, 1.0) * lerp(0.15, 0.62, wave));
+    float3 paint = lerp(float3(0.9, 0.15, 0.4), float3(0.2, 0.8, 0.95), wave);
+    return float4(lerp(float3(0.02, 0.02, 0.05), paint, Fill(d)), 1.0);
+}
+\end{slang}
+\shots[0.3]{tiles1,tiles2}{The same shape everywhere, and a wave of size, turn and color.}
+
+\begin{pitfall}[Shapes cannot leave their tile]
+At the border of a cell \code{p} jumps, and a shape that is too large is cut off. Keep it inside $-1$ to $1$, also when it is turned: the corner of a box with half-size $0.7$ is $0.99$ away from the center.
+\end{pitfall}
+
+\subsection*{Truchet tiles: order from chance}
+
+Here is a small miracle. Draw a tile with two quarter circles, each connecting the middles of two neighboring sides. However you turn it, the lines always fit those of the next tile. Now turn each one at random.
+
+To be ``random'' we need a number that looks arbitrary but is always the same for the same cell. The function \code{HashOf} below does it. How it works is the subject of \cref{ch07}.
+
+%! truchet from=tiles1
+\begin{slang}[unbreakable]{An endless maze}
+float HashOf(float2 p)
+{
+    return frac(sin(dot(p, float2(127.1, 311.7))) * 43758.5453);
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 grid = s.uv * _Cells + float2(time * 0.3, 0.0);
+    float2 cell = floor(grid);
+    float2 p = frac(grid) * 2.0 - 1.0;
+    if (HashOf(cell) > 0.5)
+        p.x = -p.x;                                               // mirror half of the tiles
+    float corner = min(length(p - 1.0), length(p + 1.0));         // the nearer of two corners
+    float d = abs(corner - 1.0) - 0.28;
+    float3 color = lerp(float3(0.05, 0.12, 0.2), float3(0.95, 0.8, 0.5), Fill(d));
+    color = lerp(color, float3(0.75, 0.25, 0.1), Fill(abs(corner - 1.0) - 0.1));
+    return float4(color, 1.0);
+}
+\end{slang}
+
+\subsection*{Bricks}
+
+Shift every second row by half a brick, before you take \code{frac}:
+
+%! bricks from=tiles1
+\begin{slang}[unbreakable]{A brick wall}
+float HashOf(float2 p)
+{
+    return frac(sin(dot(p, float2(127.1, 311.7))) * 43758.5453);
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 grid = s.uv * float2(4.0, 8.0);
+    grid.x += 0.5 * (frac(floor(grid.y) * 0.5) * 2.0);            // 0 or 0.5
+    float2 cell = floor(grid);
+    float2 p = (frac(grid) * 2.0 - 1.0) * float2(1.0, 0.5);  // a brick is twice as wide as high
+    float d = BoxDistance(p, float2(0.86, 0.36)) - 0.07;
+    float3 clay = lerp(float3(0.45, 0.12, 0.06), float3(0.65, 0.25, 0.13), HashOf(cell));
+    clay *= 0.75 + 0.35 * smoothstep(0.4, -0.4, p.y);             // lighter at the top
+    float3 mortar = float3(0.42, 0.4, 0.37);
+    return float4(lerp(mortar, clay, 1.0 - smoothstep(-0.01, 0.03, d)), 1.0);
+}
+\end{slang}
+\shots[0.3]{truchet,bricks}{Truchet tiles and bricks. In both, a random number per tile hides the repetition.}
+
+\section{Polar coordinates}
+
+Until now a point was ``so far right, so far up''. You can also say ``so far away, in that direction''. These are \term{polar coordinates}: a radius $r$ and an angle $a$.
+
+\begin{maths}{from $(x,y)$ to $(r,a)$ and back}
+\[ r=\sqrt{x^2+y^2},\qquad x=r\cos a,\quad y=r\sin a. \]
+For the angle, look at the first of the last two: $\cos a=x/r$, so $a=\arccos(x/r)$. The arc cosine only returns angles from $0$ to $\pi$, the upper half. In the lower half, where $y<0$, the angle is the negative of that. Other books use the function \texttt{atan2(y, x)}, which does the same in one step, but its name and form differ between languages, and we want code that works in all engines.
+\end{maths}
+
+%! polar from=clock1 drop=ClockFace
+\begin{slang}[unbreakable]{Angle and radius}
+// The direction of p as an angle from -pi to pi. 0 is to the right, positive is up.
+float AngleOf(float2 p)
+{
+    float angle = acos(clamp(p.x / max(length(p), 0.000001), -1.0, 1.0));
+    return p.y < 0.0 ? -angle : angle;
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 p = Centered(s.uv);
+    float turn = AngleOf(p) / 6.2832 + 0.5;       // 0 to 1 once around
+    return float4(turn, length(p), 0.2, 1.0);
+}
+\end{slang}
+
+With the angle in hand, stripes become rays, and a wave along the angle becomes a flower. In the third shader, the angle and the radius work together: the stripe moves outwards as you go around, and that is a spiral.
+
+%! flower from=polar
+\begin{slang}[unbreakable]{A flower}
+// ---- Params ----
+float _Petals; // @param 7.0 range(1, 20)
+// ---- Functions ----
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 p = Centered(s.uv);
+    float edge = 0.55 + 0.25 * cos(AngleOf(p) * floor(_Petals) + time);
+    float r = length(p);
+    float3 petal = lerp(float3(0.95, 0.75, 0.2), float3(0.85, 0.15, 0.45), smoothstep(0.1, 0.7, r));
+    float3 color = lerp(float3(0.08, 0.25, 0.12), petal, Fill((r - edge) * 0.5));
+    color = lerp(color, float3(0.35, 0.15, 0.03), Fill(r - 0.16));
+    return float4(color, 1.0);
+}
+\end{slang}
+
+%! spiral from=polar
+\begin{slang}[unbreakable]{A spiral}
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 p = Centered(s.uv);
+    float r = length(p);
+    float wave = sin(AngleOf(p) * 3.0 + log(max(r, 0.001)) * 9.0 - time * 2.0);
+    float3 color = lerp(float3(0.95, 0.9, 0.8), float3(0.7, 0.06, 0.1), smoothstep(-0.15, 0.15, wave));
+    return float4(color * smoothstep(0.0, 0.25, r), 1.0);
+}
+\end{slang}
+\shots[0.28]{polar,flower,spiral}{Polar coordinates as a color, a flower, and a spiral with three arms.}
+
+The number of petals has to be a whole number. Otherwise the wave does not meet itself after one round, and a seam appears on the left, where the angle jumps from $\pi$ to $-\pi$.
+
+\tutorial{A radar screen}{a sweeping beam with an afterglow and blips.}
+
+\step{Rings and beam}
+The afterglow is strongest right behind the beam and fades as we go back. So we need to know \emph{how long ago} the beam passed over this pixel, as a fraction of a round. \code{frac} of the difference of two angles gives exactly that.
+
+%! radar1 from=polar time=2
+\begin{slang}[unbreakable]{Rings and a sweeping beam}
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 p = Centered(s.uv);
+    float r = length(p);
+    float3 green = float3(0.1, 0.9, 0.35);
+    float inside = Fill(r - 0.95);
+
+    float ago = frac(AngleOf(p) / 6.2832 + time * 0.25);          // 0: the beam is here now
+    float light = 0.75 * exp(-ago * 5.0);
+    float grid = max(Fill(abs(frac(r / 0.95 * 4.0 + 0.5) - 0.5) - 0.008), Fill(min(abs(p.x), abs(p.y)) - 0.002));
+    float3 color = float3(0.005, 0.03, 0.015) + green * (light * 0.6 + 0.12 * grid);
+    return float4(color * inside + green * 0.5 * Fill(abs(r - 0.95) - 0.01), 1.0);
+}
+\end{slang}
+
+\step{Blips}
+A blip lights up when the beam hits it and then fades. That is the same \code{ago}, but for the blip's position, not the pixel's.
+
+%! radar2 from=radar1
+\begin{slang}[unbreakable]{Blips that light up}
+float BlipAt(float2 p, float2 position, float time)
+{
+    float ago = frac(AngleOf(position) / 6.2832 + time * 0.25);
+    return exp(-ago * 3.0) * exp(-dot(p - position, p - position) * 900.0);
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 p = Centered(s.uv);
+    float r = length(p);
+    float3 green = float3(0.1, 0.9, 0.35);
+    float inside = Fill(r - 0.95);
+
+    float ago = frac(AngleOf(p) / 6.2832 + time * 0.25);
+    float light = 0.75 * exp(-ago * 5.0);
+    float grid = max(Fill(abs(frac(r / 0.95 * 4.0 + 0.5) - 0.5) - 0.008), Fill(min(abs(p.x), abs(p.y)) - 0.002));
+    float3 color = float3(0.005, 0.03, 0.015) + green * (light * 0.6 + 0.12 * grid);
+
+    float blips = BlipAt(p, float2(0.4, 0.35), time) + BlipAt(p, float2(-0.55, 0.2), time);
+    blips += BlipAt(p, float2(0.15 + 0.02 * time, -0.6), time) + BlipAt(p, float2(-0.2, -0.3), time);
+    color += (green + 0.4) * blips * 1.5;
+    return float4(color * inside + green * 0.5 * Fill(abs(r - 0.95) - 0.01), 1.0);
+}
+\end{slang}
+
+\tutorial{A kaleidoscope}{mirrors that turn any pattern into a rosette.}
+
+\step{Fold the angle}
+Cut the circle into $n$ equal wedges. With \code{frac} every pixel ends up in the same wedge, and with \code{abs} the wedge is mirrored in the middle, as between two mirrors.
+
+\step{Look at something}
+Turn the folded angle and the radius back into $x$ and $y$, and evaluate any pattern there. Colorful, soft waves are enough:
+
+%! kaleido from=polar time=4
+\begin{slang}{Kaleidoscope}
+// ---- Params ----
+float _Mirrors; // @param 6.0 range(2, 16)
+// ---- Functions ----
+float3 Pattern(float2 p, float time)
+{
+    float3 color = float3(0.0, 0.0, 0.0);
+    for (int i = 0; i < 4; i++)
+    {
+        float n = float(i);
+        p = RotateBy(p, 0.9 + time * 0.05) * 1.35 + float2(0.37, 0.21 * sin(time * 0.3));
+        float stripe = abs(sin(p.x * 3.0 + n) + sin(p.y * 3.5 - n * 2.0));
+        color += 0.12 / (stripe + 0.12) * (0.5 + 0.5 * cos(n * 1.7 + time * 0.4 + float3(0.0, 2.1, 4.2)));
+    }
+    return color;
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 p = Centered(s.uv);
+    float r = length(p);
+    float wedge = 6.2832 / floor(_Mirrors);
+    float a = (abs(frac(AngleOf(p) / wedge) - 0.5)) * wedge;
+    float2 folded = float2(cos(a), sin(a)) * r;
+    return float4(Pattern(folded * 1.4, time) * Fill(r - 0.97), 1.0);
+}
+\end{slang}
+\shots[0.3]{radar1,radar2,kaleido}{A beam with an afterglow, the finished radar, and a kaleidoscope with six mirrors.}
+
+\begin{recap}
+  \item Transform the coordinates by the \emph{opposite} of what you want to happen to the shape.
+  \item \code{(x cos a - y sin a, x sin a + y cos a)} turns a point by $a$.
+  \item \code{frac} gives the position in a tile, \code{floor} the number of the tile. Feed the number into size, color or phase.
+  \item Polar coordinates turn stripes into rays and rings, and sums of angle and radius into spirals.
+\end{recap}
+
+\begin{exercises}
+  \item Let a square orbit around the center while it spins around itself. In which order do you apply the two rotations?
+  \item Turn the tile pattern as a whole by 45 degrees.
+  \item Draw a gear: a circle with 12 teeth, and a second gear that turns the other way and meshes with it.
+  \item Draw a snowflake: fold the angle into six mirrored wedges, then draw three line segments.
+  \item Make a loading spinner: 12 dots on a circle that light up one after the other.
+  \item Hexagons: two overlapping grids of rectangles with the ratio $1:\sqrt3$, of which every pixel picks the nearer center. Try to draw a honeycomb. (This one is hard. The solution is in \cref{sol}.)
+\end{exercises}

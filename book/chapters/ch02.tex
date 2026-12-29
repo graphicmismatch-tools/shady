@@ -1,0 +1,209 @@
+\bookchapter{ch02}{Numbers and colors}
+
+Shaders are made of numbers. Colors, positions, directions and amounts of light are all the same kind of thing to the GPU. In this chapter you get to know the few types that you will use all the time, the tools for working with them, and how to turn a number in your code into a slider that you can drag.
+
+\section{The types}
+
+\begin{center}\small
+\begin{tabularx}{\linewidth}{llX}
+\toprule
+Type & Example & Used for\\
+\midrule
+\code{float} & \code{0.75} & Any amount: brightness, distance, time\\
+\code{float2} & \code{float2(0.5, 1.0)} & A position on a flat surface\\
+\code{float3} & \code{float3(1.0, 0.8, 0.2)} & A color, or a position or direction in space\\
+\code{float4} & \code{float4(1.0, 0.8, 0.2, 1.0)} & A color with alpha\\
+\code{int}, \code{uint} & \code{3}, \code{3u} & Counting. A \code{uint} is never negative\\
+\code{bool} & \code{true} & Yes or no\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+A \term{float} is a number with a \emph{float}ing decimal point. It keeps about seven significant digits: \code{0.1234567} is fine, and so is \code{1234567.0}, but \code{1234567.1234567} loses its tail. Keep this in mind for later. It is the reason why some effects become jagged when numbers grow large.
+
+\begin{pitfall}[Always write the decimal point]
+Write \code{1.0}, not \code{1}. In most places Slang does not mind, but \code{1 / 2} with whole numbers is $0$, since the remainder is thrown away. \code{1.0 / 2.0} is $0.5$. The other languages that your shader may end up in are stricter still, so the habit pays off twice.
+\end{pitfall}
+
+\section{Vectors: several numbers that belong together}
+
+A \code{float3} holds three numbers. You reach them with a dot, under two sets of names:
+
+\begin{snippet}
+float3 c = float3(1.0, 0.5, 0.2);
+float red = c.r;      // 1.0
+float also = c.x;     // 1.0: x, y, z, w and r, g, b, a are the same four places
+c.g = 0.7;            // change one of them
+float2 two = c.xy;    // take two at once
+float3 swapped = c.bgr; // or all in another order
+\end{snippet}
+
+Use \code{.rgb} for colors and \code{.xyz} for positions. The computer does not care, but the reader does. Picking components like this is called \term{swizzling}.
+
+Arithmetic works on all components at once:
+
+\begin{maths}{arithmetic by component}
+For two vectors $\vv a=(a_1,a_2,a_3)$ and $\vv b=(b_1,b_2,b_3)$ and a number $k$:
+\[ \vv a+\vv b=(a_1+b_1,\;a_2+b_2,\;a_3+b_3),\qquad k\,\vv a=(k a_1,\;k a_2,\;k a_3). \]
+Shading languages also multiply two vectors component by component, which mathematicians rarely do:
+\[ \vv a * \vv b=(a_1 b_1,\;a_2 b_2,\;a_3 b_3). \]
+For colors this is exactly what happens in nature. White paper reflects all light. Red paper reflects $(1,0,0)$ of it. Under a lamp of color $\vv L$, paper of color $\vv P$ looks like $\vv L*\vv P$.
+\end{maths}
+
+\section{Making colors}
+
+\begin{center}\small
+\begin{tabular}{lll}
+\toprule
+\textbf{Operation} & \textbf{In code} & \textbf{Effect}\\
+\midrule
+Multiply by a number & \code{color * 0.5} & Darker\\
+Add & \code{colorA + colorB} & Two lamps shining on one spot\\
+Multiply & \code{light * paint} & Light falling on paint\\
+Blend & \code{lerp(a, b, t)} & From \code{a} at $t=0$ to \code{b} at $t=1$\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The last one deserves a closer look, because it is the function that you will use most in this book.
+
+\begin{maths}{linear interpolation}
+We want to walk from $a$ to $b$. At $t=0$ we are at $a$, at $t=1$ at $b$, and at $t=\tfrac12$ halfway. The full distance is $b-a$, and we have covered the fraction $t$ of it:
+\[ \operatorname{lerp}(a,b,t)=a+t\,(b-a)=(1-t)\,a+t\,b. \]
+The second form reads as a recipe: ``$1-t$ parts of $a$ and $t$ parts of $b$''. It works for colors, positions, and anything else that you can multiply and add.
+\end{maths}
+
+\tutorial{A color mixer with sliders}{a square that blends between two colors that you choose, with controls on the right.}
+
+Changing a number, compiling and looking gets tiresome. Shady turns any value that you like into a control.
+
+\step{Add parameters}
+Scroll down to \code{cbuffer Params}. At the end of it is a comment that invites you to add your own. In this book, a listing with the line \code{// ---- Params ----} means: these lines go there.
+
+%! mixer from=canvas
+\begin{slang}[unbreakable]{Two colors and an amount}
+// ---- Params ----
+float3 _ColorA; // @param 0.95, 0.4, 0.2 color
+float3 _ColorB; // @param 0.1, 0.3, 0.8 color
+float _Mix;     // @param 0.35 range(0, 1)
+// ---- Functions ----
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float3 color = lerp(_ColorA, _ColorB, _Mix);
+    return float4(color, 1.0);
+}
+\end{slang}
+
+\step{Compile and play}
+Press \key{Ctrl+R}. The section \ui{Parameters} on the right now has two color pickers and a slider. Drag them. Nothing has to be compiled again, because the shader itself does not change, only the numbers that it is given.
+
+The comment after \code{// @param} tells Shady how to show the control: first the starting value, then either \code{color} or \code{range(low, high)}. The underscore at the start of the name is a custom that says ``this comes from outside''. Such values are called \term{uniforms}, because they are the same for every pixel.
+
+%= mixer_0 from=mixer p._Mix=0
+%= mixer_1 from=mixer p._Mix=0.5
+%= mixer_2 from=mixer p._Mix=1
+\shots[0.22]{mixer_0,mixer_1,mixer_2}{\code{_Mix} at 0, 0.5 and 1.}
+
+\step{Let time do the mixing}
+Replace \code{_Mix} by a pulse, and add a speed:
+
+%! mixer_time from=mixer time=0.6
+\begin{slang}[unbreakable]{Blending over time}
+// ---- Params ----
+float _Speed; // @param 2.0 range(0, 10)
+// ---- Functions ----
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float t = 0.5 + 0.5 * sin(time * _Speed);
+    float3 color = lerp(_ColorA, _ColorB, t);
+    return float4(color, 1.0);
+}
+\end{slang}
+
+\section{Why middle gray is not 0.5}
+\label{sec:gamma}
+
+Try \code{return float4(0.5, 0.5, 0.5, 1.0);}. The square is lighter than you may expect from ``half''. Did something go wrong?
+
+No. Shaders compute with \emph{amounts of light}. A value of $0.5$ is half as many photons per second as $1.0$. But your eye does not count photons evenly. It is far better at telling dark shades apart than bright ones, and half the light looks like about three quarters of the brightness.
+
+Image files and screens take advantage of this. They spend more of their 256 steps on the dark shades, by storing not the light $L$ but roughly its $2.2$-th root. That curve is called \term{sRGB}, or loosely \term{gamma}.
+
+\begin{maths}{the sRGB curve}
+A good approximation is
+\[ \text{stored}=L^{1/2.2},\qquad L=\text{stored}^{2.2}. \]
+Half the light is stored as $0.5^{1/2.2}\approx 0.73$. In the other direction, the gray that \emph{looks} like the middle between black and white is stored as $0.5$ and has only $0.5^{2.2}\approx0.22$ of the light.
+\end{maths}
+
+\begin{diagram}{Light in a shader (horizontal) and the value that is sent to the screen (vertical).}
+\begin{tikzpicture}\begin{axis}[book,width=7cm,height=5cm,domain=0:1,xmin=0,xmax=1.08,ymin=0,ymax=1.12,xlabel=light,ylabel=stored,xtick={0,0.22,0.5,1},ytick={0,0.5,0.73,1}]
+\curve{x^(1/2.2)}
+\addplot[ink!40,dashed,domain=0:1]{x};
+\end{axis}\end{tikzpicture}
+\end{diagram}
+
+What does this mean for you?
+
+\begin{itemize}
+  \item Inside the shader, all colors are \term{linear}: twice the number is twice the light. Adding two lamps really is an addition, and all the physics later in the book just works.
+  \item Shady applies the curve at the very end, after your function. Do not do it yourself.
+  \item Color pickers and images are converted for you when they are read. A picked color looks the way it did in the picker, although the number that arrives in the shader is smaller.
+\end{itemize}
+
+\tutorial{See the curve}{a gradient that is even in light next to one that is even to the eye.}
+
+\step{Fill the canvas with a ramp}
+\code{s.uv} is the position of the pixel on the canvas, and \code{s.uv.x} runs from 0 at the left edge to 1 at the right. We use the next chapter's material early, only to compare. The upper half shows $x$ as light, the lower half $x^{2.2}$.
+
+%! gamma from=canvas
+\begin{slang}[unbreakable]{Two gradients}
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float light = s.uv.x;
+    if (s.uv.y > 0.5)
+        light = pow(s.uv.x, 2.2);
+    return float4(light, light, light, 1.0);
+}
+\end{slang}
+\shot[0.4]{gamma}{Top: even steps of light, which look too bright on most of the way. Bottom: even steps for the eye.}
+
+\step{Read the code}
+\code{if (condition)} runs the next line only when the condition is true. \code{pow(a, b)} is $a^b$.
+
+If you ever want a gradient that \emph{looks} even, raise it to the power of 2.2. If you compute light, leave it alone.
+
+\section{Values outside 0 to 1}
+
+What happens to a color such as \code{float3(3.0, 0.5, -1.0)}? The screen cannot show more than full light, or less than none. It cuts off, or \term{clamps}, each component to the range 0 to 1. Within the shader the value stays as it is, and that is useful: the sun really is much brighter than white paper.
+
+When you need to stay within the range, there is a function for it:
+
+\begin{center}\small
+\begin{tabular}{ll}
+\toprule
+\code{saturate(x)} & Everything below 0 becomes 0, everything above 1 becomes 1\\
+\code{clamp(x, low, high)} & The same with your own limits\\
+\code{min(a, b)}, \code{max(a, b)} & The smaller, or the larger, of the two\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{maths}{luminance}
+How bright does a color look as a gray? The eye is most sensitive to green and least to blue, so a plain average of the three is wrong. For linear light:
+\[ Y=0.2126\,R+0.7152\,G+0.0722\,B. \]
+In code that is \code{dot(color, float3(0.2126, 0.7152, 0.0722))}. The function \code{dot} multiplies matching components and adds the results. It will become the star of \cref{ch10}.
+\end{maths}
+
+\begin{recap}
+  \item \code{float}, \code{float2}, \code{float3} and \code{float4} hold one to four numbers. Arithmetic works on each component.
+  \item \code{lerp(a, b, t)} walks from \code{a} to \code{b}.
+  \item A line in \code{Params} with \code{// @param} becomes a control.
+  \item Colors in a shader are linear amounts of light. Shady converts them for the screen at the end.
+\end{recap}
+
+\begin{exercises}
+  \item Write a shader that shows \code{_ColorA} in the left half of the canvas and \code{_ColorB} in the right half. Use \code{if} and \code{s.uv.x}.
+  \item Turn any color gray by its luminance, and add a slider \code{_Saturation} that goes from gray (0) to the full color (1). Which function from this chapter does this in one line?
+  \item What does your saturation slider do at 2? Change the range and find out. Why does that happen? Look at the formula of \code{lerp}.
+  \item Make a dimmer that looks even to the eye: moving the slider to the middle should look half as bright.
+\end{exercises}

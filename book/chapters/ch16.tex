@@ -1,0 +1,329 @@
+\bookchapter{ch16}{Physically based rendering}
+
+The materials of \cref{ch11} were built by eye. They look good under one light and wrong under another, and to find the right gloss for ``old plastic'' takes patience. \term{Physically based rendering}, PBR for short, starts from what light really does. The reward: a material looks right in any light, and it takes only three numbers to describe most things in your room. All film studios and game engines work this way today.
+
+\section{Two things can happen to light}
+
+When light meets a surface, a part of it bounces off at once, like a ball from a wall. That is \term{specular} reflection. The rest enters the material, where it is scattered around between particles of pigment, partly absorbed, and leaves again in a random direction. That is \term{diffuse} reflection, and it carries the color of the pigment.
+
+There are two families of materials:
+
+\begin{center}\small
+\begin{tabularx}{\linewidth}{lXX}
+\toprule
+ & \textbf{Dielectrics} (wood, plastic, stone, skin, water) & \textbf{Metals}\\
+\midrule
+Specular & About 4\,\% when seen straight on, colorless & 50 to 98\,\%, colored: gold reflects yellow\\
+Diffuse & The visible color & None. Light that enters is absorbed at once\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+That is why one switch, \term{metallic}, is enough. And because no surface may send out more light than it receives, what is reflected cannot also be scattered. This rule is called \term{energy conservation}, and it is the main thing that the old models got wrong.
+
+\section{Roughness: a landscape of tiny mirrors}
+
+Under a microscope, a matte surface is a mountain range in which each slope is a tiny perfect mirror. A smooth surface has slopes that all face nearly the same way. So one number, the \term{roughness}, tells how much the directions of these \term{microfacets} vary.
+
+\begin{diagram}{Smooth surface: neighboring rays leave in the same direction, and we see a sharp reflection. Rough surface: they are scattered, and the reflection is blurred.}
+\begin{tikzpicture}[scale=1]
+  \draw[very thick] (0,0)--(4,0);
+  \foreach \x in {1.4,2,2.6} {\draw[->,warm] ($(\x,0)+(130:1.4)$)--(\x,0.02); \draw[->,accent] (\x,0.02)--($(\x,0)+(50:1.4)$);}
+  \node[below] at (2,-0.15) {\small roughness 0};
+  \begin{scope}[xshift=6cm]
+    \draw[very thick] (0,0)--(0.4,0.15)--(0.8,-0.1)--(1.2,0.12)--(1.6,-0.08)--(2.0,0.18)--(2.4,-0.05)--(2.8,0.14)--(3.2,-0.1)--(3.6,0.1)--(4,0);
+    \draw[->,warm] ($(1.4,0.03)+(130:1.4)$)--(1.4,0.03); \draw[->,accent] (1.4,0.03)--+(15:1.3);
+    \draw[->,warm] ($(1.8,0.06)+(130:1.4)$)--(1.8,0.06); \draw[->,accent] (1.8,0.06)--+(110:1.3);
+    \draw[->,warm] ($(2.6,0.05)+(130:1.4)$)--(2.6,0.05); \draw[->,accent] (2.6,0.05)--+(75:1.3);
+    \node[below] at (2,-0.15) {\small roughness 1};
+  \end{scope}
+\end{tikzpicture}
+\end{diagram}
+
+We see the light in exactly those facets that are turned halfway between the light and the eye. We know this direction from \cref{ch11}: $\hatv h$. The brightness of the highlight is therefore made of three factors, and this product is known as the Cook--Torrance model:
+
+\[ \text{specular}=\frac{D\cdot G\cdot F}{4\,(\hatv n\cdot\hatv l)(\hatv n\cdot\hatv v)} \]
+
+\begin{maths}{D: how many facets point along $\hatv h$?}
+Measurements of real materials are matched well by a formula that is called GGX. With $a=\text{roughness}^2$:
+\[ D=\frac{a^2}{\pi\,\bigl((\hatv n\cdot\hatv h)^2(a^2-1)+1\bigr)^2}. \]
+Try the ends. If $\hatv h=\hatv n$, the inner bracket is $a^2$ and $D=\frac1{\pi a^2}$: enormous for smooth surfaces, small for rough ones. The division by $\pi$ and the squares make sure that the total stays the same: a highlight that is twice as wide is less bright, so that energy is conserved.
+\end{maths}
+
+\begin{maths}{G: how many of them are hidden?}
+In a mountain range, some slopes lie in the shadow of others, or are hidden from the eye. This is stronger at shallow angles. Smith's method treats light and eye separately. A popular approximation contains the denominator $4(\hatv n\cdot\hatv l)(\hatv n\cdot\hatv v)$ already:
+\[ \frac{G}{4(\hatv n\cdot\hatv l)(\hatv n\cdot\hatv v)}\approx\frac{0.5}{\operatorname{lerp}\bigl(2\,(\hatv n\cdot\hatv l)(\hatv n\cdot\hatv v),\;\hatv n\cdot\hatv l+\hatv n\cdot\hatv v,\;a\bigr)}. \]
+\end{maths}
+
+\begin{maths}{F: how much does a facet reflect?}
+This is the Fresnel effect, now with numbers. Straight on, a facet reflects the fraction $F_0$: about $0.04$ for dielectrics, and the color of the metal for metals. At a grazing angle everything reflects 100\,\%. Christophe Schlick found an easy curve between the two in 1994:
+\[ F=F_0+(1-F_0)\,(1-\hatv v\cdot\hatv h)^5. \]
+\end{maths}
+
+\begin{diagram}{Left: the distribution $D$ for three values of roughness. Right: Schlick's curve for plastic ($F_0=0.04$) and a metal ($F_0=0.7$).}
+\begin{tikzpicture}
+\begin{axis}[book,name=a,xmin=-60,xmax=62,ymin=0,ymax=6,xlabel={},title={angle between $\hatv n$ and $\hatv h$},trig format plots=deg,xtick={-45,0,45},ytick={2,4}]
+\foreach \a/\c in {0.25/warm,0.4/plum,0.8/leaf} {\edef\t{\noexpand\addplot[\c,very thick,domain=-60:60,samples=161]{\a*\a/(3.1416*(cos(x)^2*(\a*\a-1)+1)^2)};}\t}
+\end{axis}
+\begin{axis}[book,at={($(a.east)+(1.8cm,0)$)},anchor=west,xmin=0,xmax=92,ymin=0,ymax=1.12,title={viewing angle},trig format plots=deg,xtick={0,45,90},ytick={0,0.5,1},domain=0:90]
+\addplot[accent,very thick,samples=100]{0.04+0.96*(1-cos(x))^5}; \addplot[warm,very thick,samples=100]{0.7+0.3*(1-cos(x))^5};
+\end{axis}
+\end{tikzpicture}
+\end{diagram}
+
+\tutorial{Your own PBR shader}{a chart of materials from smooth to rough, in plastic and gold, with your own lighting.}
+
+\step{One lamp, three factors}
+The code is the formulas, line by line. \code{(1.0 - fresnel) * (1.0 - metallic)} is the share of light that enters the material and comes out as diffuse light.
+
+%! pbr1 from=ball color=[0.85,0.25,0.15,1]
+\begin{slang}{Physically based lighting}
+// ---- Params ----
+float _Metallic;  // @param 0.0 range(0, 1)
+float _Roughness; // @param 0.35 range(0.03, 1)
+// ---- Functions ----
+// Light from one direction, reflected by a surface. The light has the brightness pi, as is common.
+float3 PbrLight(float3 paint, float metallic, float roughness, float3 normal, float3 view, float3 light)
+{
+    float3 middle = normalize(light + view);
+    float nl = saturate(dot(normal, light));
+    float nv = saturate(dot(normal, view)) + 0.0001;
+    float nh = saturate(dot(normal, middle));
+    float a = max(roughness * roughness, 0.002);
+
+    float bracket = nh * nh * (a * a - 1.0) + 1.0;
+    float distribution = a * a / (bracket * bracket);
+    float hidden = 0.5 / lerp(2.0 * nl * nv, nl + nv, a);
+
+    float3 mirror = lerp(float3(0.04, 0.04, 0.04), paint, metallic);     // F0
+    float3 fresnel = mirror + (1.0 - mirror) * pow(1.0 - saturate(dot(view, middle)), 5.0);
+
+    float3 diffuse = paint * (1.0 - metallic) * (1.0 - fresnel);
+    return (diffuse + distribution * hidden * fresnel) * nl;
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float3 normal = normalize(s.normal);
+    float3 color = PbrLight(s.albedo, _Metallic, _Roughness, normal, s.view, normalize(float3(-0.5, 0.8, 0.5))) * 1.5;
+    color += PbrLight(s.albedo, _Metallic, _Roughness, normal, s.view, normalize(float3(0.9, 0.2, 0.1))) * float3(0.3, 0.4, 0.6);
+    return float4(color, 1.0);
+}
+\end{slang}
+
+What happened to $\pi$? A matte surface scatters light in all directions of a hemisphere, which gives a factor of $1/\pi$ for the diffuse part. $D$ has the same factor. So it is common to measure light in units that contain a $\pi$, and it cancels out everywhere.
+
+\step{Something to reflect}
+Turn \code{_Metallic} up: the ball becomes nearly black. This is correct! Metal only shows what it reflects, and there is nothing around it but two lamps. We give it a world: a function that returns the color of the surroundings for any direction. A rough surface reflects a blurred version of it. We get that by making the transitions softer.
+
+%! pbr2 from=pbr1 p._Metallic=1 p._Roughness=0.15 color=[1,0.75,0.35,1]
+\begin{slang}{A world made of a formula}
+// The surroundings in a direction. blur goes from 0 to 1.
+float3 WorldAt(float3 direction, float blur)
+{
+    float soft = 0.02 + blur * 0.9;
+    float3 sky = lerp(float3(0.75, 0.8, 0.85), float3(0.15, 0.3, 0.6), saturate(direction.y * 1.2));
+    float3 ground = float3(0.12, 0.1, 0.09);
+    float3 color = lerp(ground, sky, smoothstep(-soft, soft, direction.y));
+    float window = smoothstep(0.8 - soft * 0.6, 0.8 + soft * 0.4, dot(direction, normalize(float3(-0.7, 0.55, 0.45))));
+    return color + float3(3.0, 2.8, 2.5) * window * (1.0 - 0.7 * blur);
+}
+
+float3 PbrAmbient(float3 paint, float metallic, float roughness, float3 normal, float3 view)
+{
+    float nv = saturate(dot(normal, view));
+    float3 mirror = lerp(float3(0.04, 0.04, 0.04), paint, metallic);
+    // rough edges reflect less
+    float3 most = max(mirror, float3(1.0, 1.0, 1.0) * (1.0 - roughness));
+    float3 fresnel = mirror + (most - mirror) * pow(1.0 - nv, 5.0);
+    float3 diffuse = paint * (1.0 - metallic) * (1.0 - fresnel) * WorldAt(normal, 1.0) * 0.6;
+    return diffuse + fresnel * WorldAt(reflect(-view, normal), roughness);
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float3 normal = normalize(s.normal);
+    float3 color = PbrLight(s.albedo, _Metallic, _Roughness, normal, s.view, normalize(float3(-0.5, 0.8, 0.5))) * 1.5;
+    color += PbrAmbient(s.albedo, _Metallic, _Roughness, normal, s.view);
+    return float4(color, 1.0);
+}
+\end{slang}
+
+\code{reflect(-view, normal)} is the direction in which a ray from your eye bounces off.
+
+\begin{maths}{reflection}
+Split the incoming direction $\vv d$ into a part along the normal, $(\vv d\cdot\hatv n)\hatv n$, and the rest along the surface. A mirror turns the first part around and leaves the second alone. Turning it around means subtracting it twice:
+\[ \vv r=\vv d-2\,(\vv d\cdot\hatv n)\,\hatv n. \]
+\end{maths}
+
+\step{The chart}
+To compare materials, draw ten balls at once: five steps of roughness, plastic at the top and gold at the bottom. For this we use the compute stage. It decides where each \emph{instance}, that is each copy of the mesh, stands. Set \ui{Instances} to 10. The details follow in \cref{ch21}.
+
+%! pbr3 from=pbr2 inst=10 cam=0,0,3.3 color=[1,1,1,1] drop=_Metallic,_Roughness size=900x420
+\begin{slang}{A chart of materials}
+ShadyInstance ComputeInstance(ShadyCompute c, ShadyInstance previous)
+{
+    float row = floor(float(c.id) / 5.0 + 0.01);
+    float column = float(c.id) - row * 5.0;
+    ShadyInstance result = previous;
+    result.positionScale = float4((column - 2.0) * 1.12, 0.58 - row * 1.16, 0.0, 1.0);
+    result.colorExtrude = float4(1.0, 1.0, 1.0, 0.0);
+    return result;
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float row = floor(float(s.id) / 5.0 + 0.01);
+    float column = float(s.id) - row * 5.0;
+    float roughness = lerp(0.05, 1.0, column / 4.0);
+    float metallic = row;
+    float3 paint = lerp(float3(0.6, 0.03, 0.03), float3(1.0, 0.77, 0.34), row);
+
+    float3 normal = normalize(s.normal);
+    float3 color = PbrLight(paint, metallic, roughness, normal, s.view, normalize(float3(-0.5, 0.8, 0.5))) * 1.5;
+    color += PbrAmbient(paint, metallic, roughness, normal, s.view);
+    color = color / (1.0 + color * 0.25);  // tame the brightest spots
+    return float4(color, 1.0);
+}
+\end{slang}
+\shots[0.31]{pbr1,pbr2}{Plastic under two lamps, and gold that reflects its surroundings.}
+\shot[0.85]{pbr3}{Roughness from left to right. Top: plastic. Bottom: gold.}
+
+\section{Choosing values}
+
+\begin{center}\small
+\begin{tabular}{llcl}
+\toprule
+\textbf{Material} & \textbf{Color (sRGB, as in the picker)} & \textbf{Metallic} & \textbf{Roughness}\\
+\midrule
+Gold & 255, 226, 155 & 1 & 0.1 -- 0.4\\
+Silver & 252, 250, 245 & 1 & 0.1 -- 0.3\\
+Copper & 250, 208, 192 & 1 & 0.2 -- 0.5\\
+Iron & 198, 198, 200 & 1 & 0.3 -- 0.6\\
+Charcoal & 50, 50, 50 & 0 & 0.9\\
+Fresh snow & 243, 243, 243 & 0 & 0.7\\
+Glossy plastic & any & 0 & 0.1 -- 0.3\\
+Wood, raw & 130, 95, 65 & 0 & 0.7 -- 0.9\\
+Rubber & 45, 45, 45 & 0 & 0.8\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Two rules of thumb. Nothing is perfectly black or white: keep paint between about 30 and 243. And metallic is a switch, not a slider: values in between are only for the borders between metal and rust or dust.
+
+\section{Let the engine do it: LitSurface}
+
+You now know what is inside the standard material of every engine. In a real project you would not write the lighting yourself, because the engine also adds its lamps, shadows, reflections and fog. You only \emph{describe} the surface. In Shady, define \code{LitSurface} in place of \code{ShadeFragment}. It returns a \code{ShadyMaterial}:
+
+\begin{center}\small
+\begin{tabular}{ll}
+\toprule
+\code{color} & The paint, linear\\
+\code{emission} & Light that the surface gives off itself\\
+\code{normal} & In world space, bent as you like\\
+\code{metallic}, \code{roughness} & As above\\
+\code{alpha} & How solid it is\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\tutorial{Rusty metal}{painted steel that rusts, described by a single mask.}
+
+\step{One mask, many properties}
+Rust is not only another color. It is rough, not metallic, and sticks out a little. All of these follow from \emph{one} mask. This is what makes materials believable: the properties change together.
+
+\step{Three layers}
+Paint on top, bare steel where it is chipped off, rust where water got in. The paint chips first where the noise is high, and the rust starts from there.
+
+%! rust from=ch15/orange drop=_Bumps,ShadeWith mesh=Cube cam=0.7,0.45,2.2 color=[0.08,0.35,0.42,1]
+\begin{slang}{Rust}
+// ---- Params ----
+float _Age; // @param 0.55 range(0, 1)
+// ---- Functions ----
+float LayeredNoise3(float3 p)
+{
+    float sum = 0.0;
+    float height = 0.5;
+    for (int i = 0; i < 5; i++)
+    {
+        sum += height * NoiseAt3(p);
+        p = float3(p.x * 1.6 - p.y * 1.2, p.x * 1.2 + p.y * 1.6, p.z * 1.7) + 3.7;
+        height *= 0.5;
+    }
+    return sum;
+}
+
+float WearAt(float3 p)                                      // 0 = intact, 1 = gone
+{
+    return LayeredNoise3(p * 4.0) + _Age * 0.6 - 0.75;
+}
+
+float BumpHeight(float3 p)
+{
+    float wear = WearAt(p);
+    float chipped = smoothstep(0.0, 0.02, wear);
+    float rust = smoothstep(0.03, 0.12, wear);
+    return -0.35 * chipped + rust * (0.3 + 0.6 * NoiseAt3(p * 50.0));
+}
+
+ShadyMaterial LitSurface(ShadySurface s, float time)
+{
+    float3 p = s.objectPosition;
+    float wear = WearAt(p);
+    float chipped = smoothstep(0.0, 0.01, wear);
+    float rust = smoothstep(0.03, 0.1, wear + 0.05 * (NoiseAt3(p * 30.0) - 0.5));
+    float grain = NoiseAt3(p * 40.0);
+
+    ShadyMaterial m;
+    m.color = lerp(s.albedo, float3(0.55, 0.55, 0.56), chipped);
+    m.color = lerp(m.color, lerp(float3(0.13, 0.035, 0.012), float3(0.45, 0.14, 0.03), grain), rust);
+    m.emission = float3(0.0, 0.0, 0.0);
+    m.normal = BumpedNormal(normalize(s.normal), p, 0.008);
+    m.metallic = chipped * (1.0 - rust);
+    m.roughness = lerp(lerp(0.3, 0.35, chipped), 0.95, rust);
+    m.alpha = 1.0;
+    return m;
+}
+\end{slang}
+%= rust_new from=rust p._Age=0.3
+%= rust_old from=rust p._Age=0.85
+\shots[0.31]{rust_new,rust,rust_old}{\code{_Age} at 0.3, 0.55 and 0.85.}
+
+\tutorial{Bricks, finished}{the wall of \cref{ch15} as a material for any engine.}
+
+The same textures, but this time without our own lamp. The template \ui{PBR} in Shady is a ready-made version of this, with six texture slots.
+
+%! brickpbr from=ch15/wall3 drop=LightWall mesh=Cube cam=0.6,0.35,2.2
+\begin{slang}[unbreakable]{Brick material}
+ShadyMaterial LitSurface(ShadySurface s, float time)
+{
+    Frame f = FrameOf(s);
+    float2 uv = ParallaxUv(s.uv, s.view, f);
+    ShadyMaterial m;
+    m.color = SampleMain(uv).rgb * (0.4 + 0.6 * smoothstep(0.2, 0.7, SampleHeight(uv).r));
+    m.emission = float3(0.0, 0.0, 0.0);
+    m.normal = MappedNormal(f, SampleNormal(uv).xyz, _Strength);
+    m.metallic = 0.0;
+    m.roughness = SampleRough(uv).r;
+    m.alpha = 1.0;
+    return m;
+}
+\end{slang}
+\shot[0.42]{brickpbr}{Ready for Unity, Unreal and Godot. \Cref{ch29} shows how to get it there.}
+
+\begin{recap}
+  \item Light is either reflected at once (specular) or enters and comes back colored (diffuse). Never more than arrived.
+  \item Specular $=D\cdot G\cdot F$: how many facets point the right way, how many are hidden, how much each reflects.
+  \item Dielectrics reflect 4\,\% straight on. Metals have no diffuse color. Everything is a mirror at a grazing angle.
+  \item \code{LitSurface} describes a surface and leaves the light to the engine.
+  \item Good materials change color, roughness, metallic and normal together, driven by the same masks.
+\end{recap}
+
+\begin{exercises}
+  \item Plot the function $D$ in the plotter from \cref{ch05} for a roughness that swings with the time.
+  \item Extend the chart by a third row: a dielectric with $F_0=0.17$, which is diamond.
+  \item Car paint has two layers: metallic flakes under a clear, smooth coat. Add the \code{PbrLight} of a second, colorless layer on top.
+  \item Make a wet version of any material. Water darkens the paint and lowers the roughness. A mask from noise makes puddles.
+  \item Create a gold ornament on black lacquer: a pattern from \cref{ch06} as a mask for metallic.
+  \item Let a cube of iron glow: \code{emission} from dark red to yellow, by a slider for the temperature.
+\end{exercises}

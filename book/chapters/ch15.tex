@@ -1,0 +1,290 @@
+\bookchapter{ch15}{Bumps that are not there}
+
+A brick wall has thousands of little dents. To model them all with triangles would be far too slow. But the eye judges a shape mostly by its shading, and shading depends on the normal. So we leave the surface flat and only bend the \emph{normal}. This lie is called \term{bump mapping}, and it is in nearly every game that you have ever played.
+
+\section{Bending a normal by a height}
+
+Suppose we have a height for each point of a surface, for example from noise. Where the height rises to the right, the surface would lean to the left, and its normal too. In other words, \textbf{the normal leans away from the uphill direction}.
+
+\begin{maths}{the gradient}
+The arrow that points uphill, as long as the slope is steep, is called the \term{gradient} $\nabla h$. For heights that are defined in space we can find it with finite differences:
+\[ \nabla h\approx\frac1e\begin{pmatrix}h(\vv p+(e,0,0))-h(\vv p)\\h(\vv p+(0,e,0))-h(\vv p)\\h(\vv p+(0,0,e))-h(\vv p)\end{pmatrix}. \]
+Only the part \emph{along} the surface can tilt the normal. We remove the part along $\hatv n$, which is $(\nabla h\cdot\hatv n)\,\hatv n$, and get
+\[ \hatv n'=\operatorname{normalize}\bigl(\hatv n-k\,(\nabla h-(\nabla h\cdot\hatv n)\,\hatv n)\bigr), \]
+where $k$ is the strength.
+\end{maths}
+
+\tutorial{Orange peel, golf ball and hammered copper}{three surfaces from one function.}
+
+\step{The general tool}
+\code{BumpHeight} says how high the surface is at a point. \code{BumpedNormal} turns that into a normal. Only the first has to change for a new material.
+
+%! orange from=ch12/slime drop=LumpAt,_Lumps,_Size,DisplaceVertex,DisplaceNormal sub=2 cam=0.7,0.4,1.4 time=0 color=[1,0.5,0.05,1]
+\begin{slang}{Orange peel}
+// ---- Params ----
+float _Bumps; // @param 0.02 range(0, 0.1)
+// ---- Functions ----
+float3 DisplaceVertex(ShadyVertex v, float time)
+{
+    return v.position;
+}
+
+float3 DisplaceNormal(ShadyVertex v, float time)
+{
+    return v.normal;
+}
+
+float BumpHeight(float3 p)
+{
+    float pores = NoiseAt3(p * 45.0);
+    return smoothstep(0.1, 0.5, pores) + 0.8 * NoiseAt3(p * 9.0);
+}
+
+float3 BumpedNormal(float3 normal, float3 p, float strength)
+{
+    float e = 0.004;
+    float h = BumpHeight(p);
+    float3 uphill = float3(BumpHeight(p + float3(e, 0.0, 0.0)) - h, BumpHeight(p + float3(0.0, e, 0.0)) - h,
+                           BumpHeight(p + float3(0.0, 0.0, e)) - h) / e;
+    uphill -= dot(uphill, normal) * normal;  // keep only what is along the surface
+    return normalize(normal - uphill * strength);
+}
+
+float3 ShadeWith(float3 paint, float3 normal, float3 view, float gloss, float shine)
+{
+    float3 sun = normalize(float3(-0.4, 0.8, 0.6));
+    float facing = saturate(dot(normal, sun));
+    float3 sky = lerp(float3(0.12, 0.09, 0.07), float3(0.3, 0.38, 0.5), normal.y * 0.5 + 0.5);
+    float highlight = pow(saturate(dot(normal, normalize(sun + view))), gloss) * facing * shine;
+    float edge = pow(1.0 - saturate(dot(normal, view)), 4.0);
+    return paint * (facing * float3(1.0, 0.95, 0.85) + sky) + highlight + sky * edge * shine * 0.5;
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float3 normal = BumpedNormal(normalize(s.normal), s.objectPosition, _Bumps);
+    return float4(ShadeWith(s.albedo, normal, s.view, 50.0, 0.5), 1.0);
+}
+\end{slang}
+
+\step{Golf ball}
+Dimples are discs that are pressed into the ball. We need them spread evenly. One classic way to spread points on a ball is the \term{Fibonacci spiral}: each point is one golden angle further around and one small step lower. We search for the nearest one in a loop.
+
+%! golf from=orange color=[0.95,0.95,0.95,1]
+\begin{slang}[unbreakable]{Golf ball: only BumpHeight changes}
+float BumpHeight(float3 p)
+{
+    float3 q = normalize(p);
+    float nearest = -1.0;
+    float row = (1.0 - q.y) * 0.5 * 260.0;
+    for (int i = -20; i <= 20; i++)
+    {
+        float n = clamp(floor(row) + float(i), 0.0, 259.0);
+        float y = 1.0 - 2.0 * (n + 0.5) / 260.0;
+        float a = n * 2.39996;                                   // the golden angle
+        float r = sqrt(1.0 - y * y);
+        nearest = max(nearest, dot(q, float3(cos(a) * r, y, sin(a) * r)));
+    }
+    return smoothstep(0.990, 0.9975, nearest) * -1.4;  // 1 would be the center of a dimple
+}
+\end{slang}
+
+\step{Hammered copper}
+The borders between cells are sharp ridges, their insides shallow bowls: cell noise in three dimensions.
+
+%! copper from=orange color=[0.85,0.45,0.28,1] p._Bumps=0.03
+\begin{slang}{Hammered copper}
+float BumpHeight(float3 p)
+{
+    float3 q = p * 9.0;
+    float3 middle = floor(q);
+    float nearest = 10.0;
+    for (int z = -1; z <= 1; z++)
+    {
+        for (int y = -1; y <= 1; y++)
+        {
+            for (int x = -1; x <= 1; x++)
+            {
+                float3 cell = middle + float3(float(x), float(y), float(z));
+                float3 place = cell + float3(HashOf3(cell), HashOf3(cell + 17.0), HashOf3(cell + 31.0));
+                nearest = min(nearest, dot(q - place, q - place));
+            }
+        }
+    }
+    return nearest;
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float3 normal = BumpedNormal(normalize(s.normal), s.objectPosition, _Bumps);
+    float3 mirror = reflect(-s.view, normal);
+    float3 room = lerp(float3(0.1, 0.08, 0.07), float3(0.9, 0.85, 0.8), smoothstep(-0.2, 0.7, mirror.y));
+    float3 color = s.albedo * room * 0.8;
+    color += s.albedo * pow(saturate(dot(mirror, normalize(float3(-0.4, 0.8, 0.6)))), 30.0) * 1.5;
+    return float4(color, 1.0);
+}
+\end{slang}
+\shots[0.31]{orange,golf,copper}{The outline of all three is a perfect circle. Only the light is bent.}
+
+\section{Normal maps}
+
+Calculating heights three or four times per pixel is slow, and artists prefer to paint or scan their bumps. A \term{normal map} is an image that stores a ready-made normal in each texel. Red, green and blue hold $x$, $y$ and $z$, squeezed from $[-1,1]$ into $[0,1]$. They are mostly pale blue, because $(0,0,1)$, ``straight out'', becomes $(0.5,0.5,1)$.
+
+But ``right'' and ``up'' in the image are not right and up in the world. On a wall that faces east, the image's ``right'' points north. We need the directions in which $u$ and $v$ grow on the surface. These two arrows and the normal are called the \term{tangent frame}.
+
+\begin{maths}{finding the tangent frame on the screen}
+Let $\vv P$ be the position and $(u,v)$ the coordinates of our pixel. The step to the pixel on the right changes the position by $\Delta_x\vv P$ (that is \code{ddx(s.position)}) and $u$ by $\Delta_xu$, and the step to the next row by $\Delta_y\vv P$ and $\Delta_yu$. We look for the arrow $\vv t$ in the surface for which walking along $\vv P$ changes $u$ correctly:
+\[ \vv t\cdot\Delta_x\vv P=\Delta_xu,\qquad \vv t\cdot\Delta_y\vv P=\Delta_yu,\qquad \vv t\cdot\hatv n=0. \]
+The cross product solves it. $\Delta_y\vv P\times\hatv n$ is perpendicular to $\Delta_y\vv P$ and to $\hatv n$, so its dot products with those two are 0. The same is true for $\hatv n\times\Delta_x\vv P$ with $\Delta_x\vv P$. Therefore, up to a common factor,
+\[ \vv t=(\Delta_y\vv P\times\hatv n)\,\Delta_xu+(\hatv n\times\Delta_x\vv P)\,\Delta_yu. \]
+For the arrow $\vv b$, replace $u$ by $v$. We normalize at the end, so the common factor does not matter, except for its sign, which depends on whether $y$ on the screen goes up or down. The line with \code{side} takes care of that.
+\end{maths}
+
+\tutorial{A brick wall}{flat, then with a normal map, then with real depth.}
+
+\step{The flat wall}
+Use the \ui{Quad} and load \code{bricks.png}. Light it with a lamp that moves, so that we can see bumps later.
+
+%! wall1 from=ball mesh=Quad sub=0 cam=0.6,0.2,1.35 time=0.4 tex._MainTex=bricks.png
+\begin{slang}[unbreakable]{A photo of bricks under a lamp}
+float3 LightWall(ShadySurface s, float3 paint, float3 normal, float rough, float time)
+{
+    float3 lamp = float3(0.45 * cos(time), 0.35 * sin(time * 1.3) + 0.1, 0.3);
+    float3 way = lamp - s.position;
+    float d2 = dot(way, way);
+    float3 light = way / sqrt(d2);
+    float facing = saturate(dot(normal, light));
+    float gloss = lerp(120.0, 6.0, rough);
+    float highlight = pow(saturate(dot(normal, normalize(light + s.view))), gloss) * (1.0 - rough) * 0.8;
+    return (paint + highlight) * float3(1.0, 0.85, 0.65) * facing * 0.35 / (d2 + 0.06) + paint * 0.06;
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    return float4(LightWall(s, SampleMain(s.uv).rgb, normalize(s.normal), 0.8, time), 1.0);
+}
+\end{slang}
+
+\step{Bend the normals}
+Add two textures and load \code{bricks_normal.png} and \code{bricks_rough.png}. The second says how rough each texel is: the bricks shine a little, the mortar does not.
+
+%! wall2 from=wall1 tex._NormalTex=bricks_normal.png tex._RoughTex=bricks_rough.png
+\begin{slang}{With a normal map}
+// ---- Textures ----
+SHADY_TEXTURE(Normal, 1) // @param linear
+SHADY_TEXTURE(Rough, 2) // @param linear
+// ---- Params ----
+float _Strength; // @param 1.0 range(0, 3)
+// ---- Functions ----
+struct Frame
+{
+    float3 tangent;   // where u grows
+    float3 bitangent; // where v grows (down the image)
+    float3 normal;
+};
+
+Frame FrameOf(ShadySurface s)
+{
+    float3 n = normalize(s.normal);
+    float3 px = ddx(s.position);
+    float3 py = ddy(s.position);
+    float2 tx = ddx(s.uv);
+    float2 ty = ddy(s.uv);
+    // screen y points down in some engines
+    float side = dot(cross(px, py), n) < 0.0 ? -1.0 : 1.0;
+    float3 a = cross(py, n) * side;
+    float3 b = cross(n, px) * side;
+    Frame f;
+    f.tangent = normalize(a * tx.x + b * ty.x);
+    f.bitangent = normalize(a * tx.y + b * ty.y);
+    f.normal = n;
+    return f;
+}
+
+float3 MappedNormal(Frame f, float3 texel, float strength)
+{
+    float3 map = texel * 2.0 - 1.0;
+    return normalize(f.tangent * map.x * strength - f.bitangent * map.y * strength + f.normal * map.z);
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    Frame f = FrameOf(s);
+    float3 normal = MappedNormal(f, SampleNormal(s.uv).xyz, _Strength);
+    return float4(LightWall(s, SampleMain(s.uv).rgb, normal, SampleRough(s.uv).r, time), 1.0);
+}
+\end{slang}
+
+\code{map.y} is subtracted because in the image, green means ``up'', while $v$ grows downwards. Some programs export normal maps with green pointing down. If bumps look like dents, change this sign.
+
+\step{Real depth: parallax}
+Look at the wall from the side. The light is right, but the mortar does not move behind the bricks as it should. We can fix this too. Imagine the wall as a block of glass, with the brick relief inside. Your line of sight enters the glass at the pixel and hits the relief a little further on. That is the texel you should see.
+
+\begin{maths}{walking into the wall}
+Split the direction to the eye into its parts along the frame, $(v_t,v_b,v_n)$, with three dot products. When the ray has gone down by the depth $z$ into the wall, it has moved sideways by $-z\,(v_t,v_b)/v_n$. The flatter the view (small $v_n$), the further.
+\end{maths}
+
+We walk along the ray in small steps. At each we compare the depth of the ray with the depth of the relief, which is \code{1 - height}. The first time that the ray is deeper, we have hit.
+
+%! wall3 from=wall2 cam=0.9,0.15,1.25 tex._HeightTex=bricks_height.png
+\begin{slang}{Parallax occlusion mapping}
+// ---- Textures ----
+SHADY_TEXTURE(Height, 3) // @param linear
+// ---- Params ----
+float _Depth; // @param 0.035 range(0, 0.1)
+// ---- Functions ----
+float2 ParallaxUv(float2 uv, float3 view, Frame f)
+{
+    float2 slide = -float2(dot(view, f.tangent), dot(view, f.bitangent)) / max(dot(view, f.normal), 0.1) * _Depth;
+    float2 found = uv + slide;
+    float lastGap = 0.0;
+    float hit = 0.0;
+    for (int i = 1; i <= 24; i++)
+    {
+        float z = float(i) / 24.0;  // how deep the ray is, 0 to 1
+        float gap = z - (1.0 - SampleHeight(uv + slide * z).r);  // positive: below the relief
+        if (hit < 0.5 && gap >= 0.0)
+        {
+            // the exact crossing between two steps
+            float back = gap / max(gap - lastGap, 0.0001) / 24.0;
+            found = uv + slide * (z - back);
+            hit = 1.0;
+        }
+        lastGap = gap;
+    }
+    return found;
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    Frame f = FrameOf(s);
+    float2 uv = ParallaxUv(s.uv, s.view, f);
+    float3 normal = MappedNormal(f, SampleNormal(uv).xyz, _Strength);
+    float shade = 0.5 + 0.5 * smoothstep(0.2, 0.7, SampleHeight(uv).r);  // gaps get less light
+    return float4(LightWall(s, SampleMain(uv).rgb * shade, normal, SampleRough(uv).r, time), 1.0);
+}
+\end{slang}
+%= wall2_side from=wall2 cam=0.9,0.15,1.25
+\shots[0.235]{wall1,wall2,wall2_side,wall3}{A photo, a normal map, the same from the side, and with parallax. All four are two triangles.}
+
+\code{struct} bundles several values under one name, just as \code{s} bundles the facts about the pixel. Our \code{Frame} lets one function return three arrows.
+
+\begin{pitfall}[Where the lie is exposed]
+A bump cannot change the outline of an object, and it casts no shadow on its surroundings. Big shapes belong into the mesh or the vertex stage. Fine ones belong into normals. In between lies parallax.
+\end{pitfall}
+
+\begin{recap}
+  \item Shading follows the normal, so a bent normal looks like a bent surface.
+  \item From a height: subtract the uphill direction from the normal.
+  \item From a normal map: unpack with \code{* 2.0 - 1.0}, then use the tangent frame to turn it into world space.
+  \item Parallax walks along the line of sight through a height map.
+\end{recap}
+
+\begin{exercises}
+  \item Make a ball with a relief of horizontal grooves, like a screw. Then turn them into a real spiral.
+  \item Cover a cube with rain drops: a drop is a small dome, so its normal is that of the fake ball in \cref{ch10}.
+  \item Combine two normal maps, or one map at two sizes, so that a coarse and a fine structure show together.
+  \item Let the bumps of the hammered copper appear one by one, as if somebody was hammering it.
+  \item Add shadows to the parallax wall: from the point that was found, walk through the height map towards the lamp.
+  \item Turn the brick wall into the wall of an old cellar: moss in the mortar (use the height), water running down (use a scrolling noise that lowers the roughness).
+\end{exercises}

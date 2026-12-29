@@ -1,0 +1,134 @@
+{
+ "shady": 2,
+ "active": 0,
+ "shaders": [
+  {
+   "shader": "fake1.slang",
+   "mesh": "Quad",
+   "subdivision": 0,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0,
+    0,
+    1.18
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ]
+  },
+  {
+   "shader": "fake2.slang",
+   "mesh": "Quad",
+   "subdivision": 0,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0,
+    0,
+    1.18
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ],
+   "time": 1
+  },
+  {
+   "shader": "fake3.slang",
+   "mesh": "Quad",
+   "subdivision": 0,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0,
+    0,
+    1.18
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ],
+   "time": 3.6
+  },
+  {
+   "shader": "normals.slang",
+   "mesh": "Sphere",
+   "subdivision": 2,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0.7,
+    0.4,
+    1.5
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ]
+  },
+  {
+   "shader": "facing.slang",
+   "mesh": "Sphere",
+   "subdivision": 2,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0.7,
+    0.4,
+    1.5
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ]
+  },
+  {
+   "shader": "objpos.slang",
+   "mesh": "Cube",
+   "subdivision": 2,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0.7,
+    0.4,
+    2.2
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ]
+  },
+  {
+   "shader": "carved.slang",
+   "mesh": "Cube",
+   "subdivision": 2,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0.7,
+    0.4,
+    2.2
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ]
+  }
+ ]
+}

@@ -1,0 +1,382 @@
+\bookchapter{ch20}{Mountains and planets}
+
+From here on, the tools of the previous chapters work together. Noise makes the shape of the land, its slope decides where grass can grow, and light and haze do the rest. We start with a landscape and finish with whole planets.
+
+\section{A landscape}
+
+\tutorial{An alpine valley}{from a flat plane to mountains with snow and a lake.}
+
+\step{Raise the ground}
+The recipe from \cref{ch12}, with layered noise in place of a sine. Use the \ui{Plane} with \ui{Subdivision} 4 and scale 9. As for the ocean, \code{_Size} is the same number as \code{_Scale}.
+
+%! land1 from=ch07/noise mesh=Plane sub=4 scale=9 cam=0.6,0.3,3.4 color=[0.6,0.55,0.5,1] clear=[0.55,0.68,0.8] size=800x600 drop=_Zoom
+\begin{slang}{Hills}
+// ---- Params ----
+float _Relief; // @param 0.8 range(0, 2)
+float _Size;   // @param 9 range(1, 20)
+// ---- Functions ----
+float HeightAt(float2 p)
+{
+    float sum = 0.0;
+    float a = 0.5;
+    p += 4.3;
+    for (int i = 0; i < 8; i++)
+    {
+        sum += a * NoiseAt(p);
+        p = float2(p.x * 1.6 - p.y * 1.2, p.x * 1.2 + p.y * 1.6);     // turn, and twice as fine
+        a *= 0.5;
+    }
+    return (sum - 0.4) * _Relief;
+}
+
+float3 DisplaceVertex(ShadyVertex v, float time)
+{
+    float3 p = v.position;
+    p.y += HeightAt(p.xz * _Size) / _Size;
+    return p;
+}
+
+float3 LandNormal(float2 p)                                            // from three heights
+{
+    float e = 0.004;
+    float h = HeightAt(p);
+    return normalize(float3(h - HeightAt(p + float2(e, 0.0)), e, h - HeightAt(p + float2(0.0, e))));
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float3 normal = LandNormal(s.position.xz);
+    float light = saturate(dot(normal, normalize(float3(-0.6, 0.55, 0.3))));
+    return float4(s.albedo * (0.2 + 0.9 * light), 1.0);
+}
+\end{slang}
+
+We calculate the normal in the fragment stage, from the height function itself. This way it contains even the detail that is finer than the mesh. The formula is the cross product of \cref{ch12}, worked out for a plane: \code{normalize(-slope x, 1, -slope z)}.
+
+\step{Ridges}
+These are hills, not mountains. Mountains have sharp ridges, since rivers cut valleys into them from both sides. A fold makes a ridge. In \cref{ch07} we saw that $1-|2n-1|$ turns the middle value of the noise into a sharp line. And another observation: ridges are rough, valleys are smooth, because they are filled with debris. So let each layer be weaker where the previous one was low.
+
+%! land2 from=land1
+\begin{slang}[unbreakable]{Mountains}
+float HeightAt(float2 p)
+{
+    float sum = 0.0;
+    float a = 0.5;
+    float weight = 1.0;
+    p = p * 0.75 + 7.1;
+    for (int i = 0; i < 9; i++)
+    {
+        float ridge = 1.0 - abs(NoiseAt(p) * 2.0 - 1.0);
+        ridge *= ridge * weight;
+        weight = saturate(ridge * 1.8);  // smooth valleys, rough ridges
+        sum += a * ridge;
+        p = float2(p.x * 1.6 - p.y * 1.2, p.x * 1.2 + p.y * 1.6);
+        a *= 0.5;
+    }
+    return (sum - 0.35) * _Relief;
+}
+\end{slang}
+
+\step{What grows where}
+Two numbers decide on the material: the \emph{height}, and the \emph{steepness}, which is \code{normal.y}. Snow does not stay on steep walls. Neither does soil, so there is bare rock. Grass grows below the snow, where it is flat. Noise at the borders hides the formulas.
+
+\step{A lake and haze}
+Everything below a certain level becomes flat water. Finally, the air scatters light on the way to us, so distant things fade to the color of the sky. For lack of the camera position we use the distance from the middle of the scene, which also hides the edge of the plane.
+
+%! land3 from=land2
+\begin{slang}{Rock, grass, snow and water}
+// ---- Params ----
+float _SnowLine; // @param 0.12 range(-0.3, 0.6)
+float _Lake;     // @param -0.17 range(-0.4, 0.3)
+// ---- Functions ----
+float3 DisplaceVertex(ShadyVertex v, float time)
+{
+    float3 p = v.position;
+    p.y += max(HeightAt(p.xz * _Size), _Lake) / _Size;
+    return p;
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 p = s.position.xz;
+    float h = HeightAt(p);
+    float3 normal = LandNormal(p);
+    float rough = NoiseAt(p * 14.0) * 0.6 + NoiseAt(p * 45.0) * 0.4 - 0.5;
+
+    float3 rock = lerp(float3(0.17, 0.15, 0.14), float3(0.36, 0.32, 0.29), NoiseAt(float2(h * 45.0, p.x * 3.0)));
+    float3 grass = lerp(float3(0.07, 0.13, 0.03), float3(0.18, 0.22, 0.06), NoiseAt(p * 8.0));
+    float3 color = lerp(rock, grass, smoothstep(0.62, 0.78, normal.y + rough * 0.15) * (1.0 - smoothstep(_SnowLine - 0.15, _SnowLine, h)));
+    float snow = smoothstep(_SnowLine - 0.03, _SnowLine + 0.05, h + rough * 0.12) * smoothstep(0.42, 0.6, normal.y + rough * 0.15);
+    color = lerp(color, float3(0.88, 0.92, 1.0), snow);
+
+    float3 sun = normalize(float3(-0.6, 0.55, 0.3));
+    float3 light = float3(1.25, 1.1, 0.9) * saturate(dot(normal, sun)) + float3(0.16, 0.22, 0.32) * (normal.y * 0.5 + 0.5);
+    color *= light;
+
+    if (h < _Lake)
+    {
+        float3 water = normalize(float3(0.03 * sin(p.x * 60.0 + time), 1.0, 0.03 * sin(p.y * 75.0 - time)));
+        float fresnel = 0.03 + 0.97 * pow(1.0 - saturate(dot(water, s.view)), 5.0);
+        float depth = _Lake - h;
+        color = lerp(lerp(float3(0.1, 0.25, 0.2), float3(0.01, 0.07, 0.1), saturate(depth * 8.0)), float3(0.5, 0.65, 0.8), fresnel);
+        color += pow(saturate(dot(water, normalize(sun + s.view))), 300.0);
+    }
+    float3 haze = float3(0.264, 0.420, 0.604);
+    return float4(lerp(color, haze, smoothstep(2.0, 4.3, length(p))), 1.0);
+}
+\end{slang}
+\shots[0.31]{land1,land2,land3}{Hills, mountains, and a finished valley.}
+
+\subsection*{A map of it}
+The same function can also draw a hiking map: lines at equal heights, and shading from the upper left. \code{fwidth} keeps the lines equally thin, whether the slope is flat or steep.
+
+%! map from=land2 mesh=Quad sub=0 scale=1 cam=0,0,1.18 size=600x600
+\begin{slang}[unbreakable]{Topographic map}
+float3 DisplaceVertex(ShadyVertex v, float time)
+{
+    return v.position;
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 p = (s.uv - 0.5) * 3.0;
+    float h = HeightAt(p);
+    float3 color = lerp(float3(0.55, 0.7, 0.4), float3(0.85, 0.75, 0.5), smoothstep(-0.2, 0.05, h));
+    color = lerp(color, float3(0.93, 0.9, 0.87), smoothstep(0.05, 0.3, h));
+    color *= 0.7 + 0.4 * saturate(dot(LandNormal(p), normalize(float3(-0.6, 0.7, -0.6))));
+
+    float step_ = h * 40.0;
+    float width = max(fwidth(step_), 0.0001);
+    float line_ = 1.0 - smoothstep(0.6, 1.4, abs(frac(step_ + 0.5) - 0.5) / width);
+    float bold = 1.0 - smoothstep(1.2, 2.2, abs(frac(step_ / 5.0 + 0.5) - 0.5) / width * 5.0);
+    color = lerp(color, float3(0.45, 0.25, 0.1), max(line_ * 0.45, bold * 0.8) * step(-0.17, h));
+    if (h < -0.17)
+        color = lerp(float3(0.35, 0.6, 0.8), float3(0.5, 0.72, 0.88), smoothstep(-0.3, -0.17, h));
+    return float4(color, 1.0);
+}
+\end{slang}
+
+\section{Planets}
+
+On a ball, a plane of noise does not fit. But three-dimensional noise does not care: we ask for its value at the points of the surface.
+
+\tutorial{A blue planet}{continents, oceans, clouds, an atmosphere and city lights.}
+
+\step{Land and sea}
+We take the ball and layered 3D noise from \cref{ch07}. Below the sea level is ocean, above it land. For the climate we use the latitude: deserts near the equator, ice at the poles, plus noise.
+
+%! planet1 from=ch16/rust drop=_Age,WearAt,BumpHeight,BumpedNormal mesh=Sphere sub=3 cam=0.7,0.25,1.5 clear=[0.004,0.005,0.012] color=[1,1,1,1]
+\begin{slang}{Continents}
+// ---- Params ----
+float _SeaLevel; // @param 0.5 range(0.2, 0.8)
+// ---- Functions ----
+float LandAt(float3 p)
+{
+    float bend = LayeredNoise3(p * 3.0 + 5.0);
+    return LayeredNoise3(p * 3.2 + bend * 1.6);                         // domain warping
+}
+
+float3 GroundColor(float3 p, float land)                                // p has length 1
+{
+    float above = land - _SeaLevel;
+    if (above < 0.0)
+        return lerp(float3(0.02, 0.2, 0.3), float3(0.005, 0.03, 0.12), smoothstep(0.0, 0.08, -above));
+    float climate = abs(p.y) + (LayeredNoise3(p * 6.0) - 0.5) * 0.5;     // 0 hot, 1 cold
+    float3 color = lerp(float3(0.5, 0.33, 0.14), float3(0.06, 0.16, 0.03), smoothstep(0.1, 0.35, climate));
+    color = lerp(color, float3(0.22, 0.2, 0.12), smoothstep(0.45, 0.65, climate));
+    return lerp(color, float3(0.25, 0.2, 0.16), smoothstep(0.08, 0.16, above));
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float3 p = normalize(s.objectPosition);
+    float land = LandAt(p);
+    float3 color = GroundColor(p, land);
+    float ice = smoothstep(0.8, 0.86, abs(p.y) + (LayeredNoise3(p * 5.0) - 0.5) * 0.25);
+    color = lerp(color, float3(0.85, 0.9, 0.95), ice);
+    float day = saturate(dot(p, normalize(float3(-0.3, 0.35, 0.8))));
+    return float4(color * (day * 1.6 + 0.01), 1.0);
+}
+\end{slang}
+
+\step{Clouds and lights}
+Clouds are a second, brighter layer of warped noise that drifts. They also cast a shadow: look up the cloud layer a little further towards the sun, and darken the ground there. The ocean, and only the ocean, reflects the sun. On the night side, cities glow: small bright spots, only on land.
+
+\step{Atmosphere}
+From space, the air is a thin blue ring. We need something outside of the ball for that, so we draw a second, slightly larger instance. Its color is strong just at the edge of the planet and fades outwards.
+
+\begin{maths}{how far from the edge?}
+Seen from far away, the ray through a pixel of the shell passes the center at the distance $b=R\sin\theta$, where $R$ is the radius of the shell and $\cos\theta=\hatv n\cdot\hatv v$. So $b=R\sqrt{1-(\hatv n\cdot\hatv v)^2}$. The planet has the radius $r$. If $b<r$, the ray hits the ground. If $b>r$, it only crosses air, and the density falls off exponentially with the height $b-r$.
+\end{maths}
+
+Set \ui{Blend} to \ui{Alpha}, so that the shell can fade, and let the planet, instance 0, return an alpha of 1. Both have the same center, so nobody can say which one is drawn first. We make sure that it does not matter: where the shell covers the planet, it throws its pixels away with \code{discard}. Outside, there is nothing that it could be confused with.
+
+%! planet2 from=planet1 inst=2 blend=Alpha cull=Back
+\begin{slang}{Clouds, cities and air}
+// ---- Params ----
+float _Clouds; // @param 0.5 range(0, 1)
+// ---- Functions ----
+ShadyInstance ComputeInstance(ShadyCompute c, ShadyInstance previous)
+{
+    ShadyInstance result = previous;
+    result.positionScale = float4(0.0, 0.0, 0.0, c.id == 0u ? 1.0 : 1.12);
+    result.colorExtrude = float4(1.0, 1.0, 1.0, 0.0);
+    return result;
+}
+
+float CloudsAt(float3 p, float time)
+{
+    float a = time * 0.02;
+    float3 q = float3(p.x * cos(a) - p.z * sin(a), p.y * 1.8, p.x * sin(a) + p.z * cos(a));
+    float bend = LayeredNoise3(q * 2.5 + 3.0);
+    return smoothstep(1.02 - _Clouds, 1.3 - _Clouds, LayeredNoise3(q * 4.0 + bend * 2.2) + 0.12);
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float3 normal = normalize(s.normal);
+    float3 sun = normalize(float3(-0.3, 0.35, 0.8));
+    float facing = saturate(dot(normal, s.view));
+    float day = dot(normal, sun);
+
+    if (s.id == 1u)  // the air around the planet
+    {
+        float height = 0.56 * sqrt(1.0 - facing * facing) - 0.496;
+        if (height < 0.0)
+            discard;
+        float glow = exp(-height * 70.0) * smoothstep(-0.35, 0.4, day);
+        return float4(float3(0.35, 0.6, 1.0), glow * 0.9);
+    }
+
+    float3 p = normalize(s.objectPosition);
+    float land = LandAt(p);
+    float3 color = GroundColor(p, land);
+    float ice = smoothstep(0.8, 0.86, abs(p.y) + (LayeredNoise3(p * 5.0) - 0.5) * 0.25);
+    color = lerp(color, float3(0.85, 0.9, 0.95), ice);
+    float sea = land < _SeaLevel ? 1.0 - ice : 0.0;
+
+    float clouds = CloudsAt(p, time);
+    float shadow = CloudsAt(normalize(p + sun * 0.02), time);
+    float light = smoothstep(-0.05, 0.9, day) * 1.7;
+    color *= light * (1.0 - 0.6 * shadow);
+    color += sea * pow(saturate(dot(normal, normalize(sun + s.view))), 60.0) * float3(1.0, 0.85, 0.6) * 0.5 * (1.0 - clouds);
+    color = lerp(color, float3(1.0, 1.0, 1.0) * light * 0.75, clouds * 0.9);
+
+    float towns = smoothstep(0.55, 0.8, NoiseAt3(p * 45.0)) * smoothstep(0.45, 0.6, NoiseAt3(p * 9.0));
+    color += float3(1.0, 0.65, 0.25) * towns * (1.0 - sea) * (1.0 - ice) * smoothstep(0.05, -0.15, day) * (1.0 - clouds) * 1.5;
+    // air in front
+    color += float3(0.25, 0.5, 1.0) * pow(1.0 - facing, 3.0) * smoothstep(-0.2, 0.5, day) * 0.7;
+    return float4(color, 1.0);
+}
+\end{slang}
+%= planet_night from=planet2 cam=3.4,0.25,1.5
+\shots[0.31]{planet1,planet2,planet_night}{Land and sea, with clouds and air, and from the night side.}
+
+\tutorial{A gas giant with a storm}{bands of clouds, turbulence, and a great red spot.}
+
+\step{Bands}
+Jupiter turns so fast that its clouds are drawn out into stripes. The color depends mostly on the latitude, so we use a one-dimensional noise of $y$.
+
+\step{Turbulence}
+Where two bands with different speeds meet, they curl. Domain warping, stretched along the bands, imitates that.
+
+\step{The storm}
+A storm is a rotation that is strong in the middle and fades outwards. We turn the point around the center of the storm \emph{before} asking for the color, more so the closer it is. This is the swirl from \cref{ch06}.
+
+%! giant from=planet1 cam=0.7,0.15,1.5 drop=LandAt,GroundColor,_SeaLevel
+\begin{slang}{A gas giant}
+// ---- Params ----
+float _Turbulence; // @param 1.0 range(0, 3)
+// ---- Functions ----
+float3 BandColor(float y)
+{
+    float a = NoiseAt3(float3(y * 11.0, 0.5, 2.5));
+    float b = NoiseAt3(float3(y * 27.0, 7.5, 1.5));
+    float3 color = lerp(float3(0.72, 0.52, 0.34), float3(0.93, 0.85, 0.72), smoothstep(0.25, 0.7, a));
+    color = lerp(color, float3(0.5, 0.24, 0.12), smoothstep(0.55, 0.85, b) * 0.75);
+    return lerp(color, float3(0.45, 0.48, 0.5), smoothstep(0.7, 1.0, abs(y)));
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float3 p = normalize(s.objectPosition);
+    float3 storm = normalize(float3(0.75, -0.35, 0.62));                 // its center
+    float3 q = p - storm;
+    q.y *= 1.7;                                                         // an oval
+    float d = length(q);
+    float turn = 5.0 * exp(-d * d * 22.0);
+    float3 side = normalize(cross(storm, float3(0.0, 1.0, 0.0)));
+    float3 top = cross(side, storm);
+    float x = dot(p - storm, side);
+    float y = dot(p - storm, top);
+    p += side * (x * cos(turn) - y * sin(turn) - x) + top * (x * sin(turn) + y * cos(turn) - y);
+
+    float3 r = p * float3(4.0, 16.0, 4.0) + float3(time * 0.05, 0.0, 0.0);
+    float bend = LayeredNoise3(r + LayeredNoise3(r * 1.7 + 9.0) * 2.0) - 0.5;
+    float3 color = BandColor(p.y + bend * 0.11 * _Turbulence);
+    color *= 0.85 + 0.35 * LayeredNoise3(r * 2.5 + bend * 4.0);
+    color = lerp(color, float3(0.7, 0.2, 0.08) * (0.8 + 0.5 * bend), exp(-d * d * 45.0) * 0.9);
+
+    float3 normal = normalize(s.normal);
+    float day = saturate(dot(normal, normalize(float3(-0.3, 0.35, 0.8))));
+    float edge = 0.55 + 0.45 * pow(saturate(dot(normal, s.view)), 0.6);  // limb darkening
+    return float4(color * color * day * edge * 1.5, 1.0);
+}
+\end{slang}
+
+\tutorial{A star}{a boiling surface and a corona.}
+
+A star needs no lamp. Cell-like convection comes from two noises that move against each other. Near the edge, we look at higher and cooler layers, so it is more red.
+
+%! star from=planet2 drop=LandAt,GroundColor,CloudsAt,_SeaLevel,_Clouds blend=Additive time=2
+\begin{slang}{A star}
+ShadyInstance ComputeInstance(ShadyCompute c, ShadyInstance previous)
+{
+    ShadyInstance result = previous;
+    result.positionScale = float4(0.0, 0.0, 0.0, c.id == 0u ? 0.7 : 1.3);
+    result.colorExtrude = float4(1.0, 1.0, 1.0, 0.0);
+    return result;
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float facing = saturate(dot(normalize(s.normal), s.view));
+    if (s.id == 1u)                                                     // the corona
+    {
+        float b = 0.65 * sqrt(1.0 - facing * facing);  // distance of the ray from the center
+        if (b < 0.345)
+            discard;
+        // from the center outwards
+        float3 way = normalize(s.position + s.view * -dot(s.position, s.view));
+        float flames = LayeredNoise3(way * 5.0 + float3(0.0, -time * 0.2, time * 0.1));
+        float glow = exp(-(b - 0.345) * lerp(28.0, 9.0, flames)) * smoothstep(0.65, 0.5, b);
+        return float4(float3(1.0, 0.35, 0.08) * glow * 1.2, 1.0);
+    }
+    float3 p = normalize(s.objectPosition);
+    float bend = LayeredNoise3(p * 4.0 + float3(0.0, time * 0.1, 0.0));
+    float boil = LayeredNoise3(p * 9.0 + bend * 3.0 - float3(time * 0.15, 0.0, 0.0));
+    float cracks = 1.0 - abs(boil * 2.0 - 1.0);
+    float heat = 0.35 + 0.9 * boil * boil + 0.5 * pow(cracks, 6.0);
+    heat *= 0.55 + 0.6 * facing;
+    float3 color = float3(1.7, 0.62, 0.14) * heat;
+    return float4(color * color, 1.0);
+}
+\end{slang}
+\shots[0.31]{map,giant,star}{A hiking map, a gas giant, and a star.}
+
+\begin{recap}
+  \item A landscape is a height function. Its normal follows from three heights.
+  \item Folded noise makes ridges. Weighting layers by the previous one keeps the valleys smooth.
+  \item Height and steepness decide on the material, with noise at the borders.
+  \item For planets, use 3D noise at the points of the ball: no seams, no poles.
+  \item A second, larger instance adds an atmosphere or a corona.
+\end{recap}
+
+\begin{exercises}
+  \item Make a desert: long dunes with one steep side. (Bend the coordinates and use the sawtooth.)
+  \item Terraces: round the height to steps, but keep the edges soft.
+  \item Let the snow line fall and rise with the seasons.
+  \item Give the gas giant rings: a second instance of a flat disc. You need the mesh \ui{Plane}, and a ball made in the fragment stage as in \cref{ch10}, or a mesh of your own that contains both.
+  \item Design a planet: ice with blue cracks, lava with a black crust, or one covered by a city.
+  \item Give the valley a sunrise. Move the sun, and color the haze on its side.
+\end{exercises}

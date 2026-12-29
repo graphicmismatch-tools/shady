@@ -1,0 +1,317 @@
+\bookchapter{ch08}{Patterns of nature}
+
+Noise is a raw material. In this chapter you learn what to do with it: bend coordinates with it, color it with palettes, and combine it with a second kind of pattern, cells. You will make wood, marble, fire, lava, leather and stained glass.
+
+\section{Bending space with noise}
+
+What happens if you add noise not to the color but to the \emph{coordinates}? Each pixel then looks up the pattern a little beside its true place, and straight things become wobbly. This is called \term{domain warping}.
+
+\tutorial{Wood and marble}{two materials from the same idea: a simple pattern, bent by noise.}
+
+\step{Rings}
+A tree trunk consists of rings, and a plank is a cut along them. Take the distance to an axis, and \code{frac} makes rings of it.
+
+%! wood1 from=ch07/noise
+\begin{slang}{Perfect rings look like a target}
+float LayeredNoise(float2 p)
+{
+    float sum = 0.0;
+    float height = 0.5;
+    for (int i = 0; i < 6; i++)
+    {
+        sum += height * NoiseAt(p);
+        p = float2(p.x * 1.6 - p.y * 1.2, p.x * 1.2 + p.y * 1.6);
+        height *= 0.5;
+    }
+    return sum;
+}
+
+float3 WoodColor(float ring)
+{
+    float t = frac(ring);
+    // slow growth, sudden winter
+    float grain = smoothstep(0.0, 0.75, t) * (1.0 - smoothstep(0.88, 1.0, t));
+    return lerp(float3(0.52, 0.27, 0.11), float3(0.22, 0.08, 0.025), grain);
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    // stretched along the trunk
+    float2 p = Centered(s.uv) * float2(1.0, 0.12) + float2(0.35, 0.05);
+    return float4(WoodColor(length(p) * 9.0), 1.0);
+}
+\end{slang}
+
+\step{Bend them}
+Add noise to the ring number. Low frequencies give the large, lazy shapes, and a very stretched fine noise gives the fibers.
+
+%! wood2 from=wood1
+\begin{slang}[unbreakable]{Wood}
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 q = Centered(s.uv);
+    float2 p = q * float2(1.0, 0.12) + float2(0.35, 0.05);
+    float ring = length(p) * 9.0 + 1.6 * LayeredNoise(q * float2(1.6, 0.5) + 4.0);
+    float3 color = WoodColor(ring);
+    float fiber = NoiseAt(q * float2(90.0, 3.0)) * 0.6 + NoiseAt(q * float2(200.0, 9.0)) * 0.4;
+    color *= 0.75 + 0.5 * fiber;
+    return float4(color, 1.0);
+}
+\end{slang}
+
+\step{Marble}
+Marble began as layers of mud that were squeezed and folded under a mountain. So: stripes, strongly bent. \code{1 - abs(sin)} has sharp points at its maximum, which gives thin, crisp veins.
+
+%! marble from=wood1 drop=WoodColor
+\begin{slang}[unbreakable]{Marble}
+// ---- Params ----
+float _Turbulence; // @param 7.0 range(0, 20)
+// ---- Functions ----
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 p = Centered(s.uv);
+    float bend = LayeredNoise(p * 1.8 + 3.0) - 0.5;
+    float vein = 1.0 - abs(sin((p.x + p.y * 0.6) * 3.0 + bend * _Turbulence));
+    float fine = 1.0 - abs(sin((p.x * 0.7 - p.y) * 4.0 + bend * _Turbulence * 2.0 + 1.0));
+    float3 color = lerp(float3(0.9, 0.89, 0.86), float3(0.72, 0.72, 0.73), LayeredNoise(p * 3.0));
+    color = lerp(color, float3(0.16, 0.18, 0.22), pow(vein, 9.0) * 0.85);
+    color = lerp(color, float3(0.35, 0.33, 0.32), pow(fine, 14.0) * 0.5);
+    return float4(color, 1.0);
+}
+\end{slang}
+%= marble_0 from=marble p._Turbulence=0
+\shots[0.23]{wood1,wood2,marble_0,marble}{Rings, bent into wood; stripes, bent into marble.}
+
+\step{Warp the warp}
+Nothing stops you from bending noise with noise, and that again with noise. The result looks like ink in water. The artist and mathematician Inigo Quilez made this technique popular.
+
+%! warp from=wood1 time=4 drop=WoodColor
+\begin{slang}[unbreakable]{Noise bent by noise bent by noise}
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 p = s.uv * 3.0;
+    float2 q = float2(LayeredNoise(p + time * 0.06), LayeredNoise(p + float2(5.2, 1.3)));
+    float2 r = float2(LayeredNoise(p + 4.0 * q + float2(1.7, 9.2) + time * 0.1), LayeredNoise(p + 4.0 * q + float2(8.3, 2.8)));
+    float value = LayeredNoise(p + 4.0 * r);
+    float3 color = lerp(float3(0.02, 0.08, 0.15), float3(0.8, 0.35, 0.12), saturate(value * value * 3.0));
+    color = lerp(color, float3(0.95, 0.85, 0.65), saturate(dot(q, q) * 0.9 - 0.2));
+    color = lerp(color, float3(0.02, 0.25, 0.3), smoothstep(0.45, 0.75, r.y));
+    return float4(color * (0.4 + 1.6 * value), 1.0);
+}
+\end{slang}
+
+\section{Color palettes}
+\label{sec:palette}
+
+One number between 0 and 1 has to become a color. A chain of \code{lerp}s works. There is also a one-line formula by Quilez that produces endless smooth palettes:
+
+\begin{maths}{the cosine palette}
+\[ \text{color}(t)=\vv a+\vv b\,\cos\bigl(2\pi(\vv c\,t+\vv d)\bigr) \]
+Each color channel is a wave of its own: $\vv a$ is its middle, $\vv b$ its height, $\vv c$ how often it swings, and $\vv d$ where it starts. When red, green and blue start at different places, they take turns. With whole numbers in $\vv c$ the palette repeats without a seam.
+\end{maths}
+
+%! palette from=canvas
+\begin{slang}[unbreakable]{Four palettes from one formula}
+float3 PaletteOf(float t, float3 a, float3 b, float3 c, float3 d)
+{
+    return a + b * cos(6.2832 * (c * t + d));
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float t = s.uv.x;
+    float3 h = float3(0.5, 0.5, 0.5);
+    float3 one = float3(1.0, 1.0, 1.0);
+    float3 color = PaletteOf(t, h, h, one, float3(0.0, 0.33, 0.67));                  // rainbow
+    if (s.uv.y > 0.25)
+        color = PaletteOf(t, h, h, one, float3(0.0, 0.1, 0.2));                       // dusk
+    if (s.uv.y > 0.5)
+        color = PaletteOf(t, h, h, float3(1.0, 0.7, 0.4), float3(0.0, 0.15, 0.2));    // autumn
+    if (s.uv.y > 0.75)
+        color = PaletteOf(t, float3(0.8, 0.5, 0.4), float3(0.2, 0.4, 0.2), float3(2.0, 1.0, 1.0), float3(0.0, 0.25, 0.25));
+    return float4(color, 1.0);
+}
+\end{slang}
+\shots[0.3]{warp,palette}{Domain warping, and four cosine palettes.}
+
+\tutorial{Fire}{a flame that licks upwards.}
+
+\step{Rising noise}
+Hot air rises, so the noise has to move up, and since $v$ grows downwards, we \emph{add} time to it. Flames are taller than wide: stretch the noise.
+
+\step{The shape}
+A flame is wide and hot at the bottom and thin and cool at the top. Build a mask for this, then let the noise eat away at it, more and more towards the top. The difference ``heat minus noise'' is the trick behind nearly every fire shader.
+
+\step{The colors}
+Glowing gas goes from dark red through orange and yellow to nearly white as it gets hotter. Raising the heat to different powers for red, green and blue does this: red comes first, green follows, blue only when it is very hot.
+
+%! fire from=ch07/noise3 drop=_Zoom,_Coverage time=3
+\begin{slang}[unbreakable]{Fire}
+// ---- Params ----
+float _Height; // @param 1.0 range(0.2, 2)
+// ---- Functions ----
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 p = Centered(s.uv);
+    float up = (p.y + 1.0) * 0.5;  // 0 at the bottom, 1 at the top
+    float sway = (NoiseAt3(float3(p.y * 1.5 - time * 1.5, time * 0.5, 0.0)) - 0.5) * up * 0.7;
+    float shape = 1.0 - abs(p.x + sway) * lerp(1.5, 3.2, up);  // narrower towards the top
+
+    float n = LayeredNoise3(float3(p.x * 3.0, p.y * 1.6 - time * 1.9, time * 0.6));
+    float heat = shape - up * 0.75 / _Height - (n - 0.25) * (0.5 + 1.6 * up);
+    heat = saturate(heat * 1.9);
+
+    float3 color = float3(1.6 * pow(heat, 0.8), 1.3 * pow(heat, 2.2), 1.1 * pow(heat, 6.0));
+    return float4(color, 1.0);
+}
+\end{slang}
+%= fire_b from=fire time=3.15
+%= fire_c from=fire time=3.3
+\shots[0.28]{fire,fire_b,fire_c}{Three moments, 0.15 seconds apart.}
+
+\section{Cells}
+
+Scatter points over a plane. Give each pixel the distance to the \emph{nearest} one. You get cells: a giraffe's coat, dried mud, bubbles, scales. The areas are called \term{Voronoi} cells, and the noise made of them \term{Worley noise}, after Steven Worley, who introduced it in 1996.
+
+Searching all points would be slow. But if each grid cell holds exactly one point, the nearest is either in our own cell or in one of the eight around it.
+
+\begin{diagram}{One random point per cell. For the pixel at the cross, only the nine cells around it matter.}
+\begin{tikzpicture}[scale=0.95]
+  \fill[accent!10] (0,0) rectangle (3,3);
+  \draw[ink!40] (-0.7,-0.4) grid (3.7,3.4);
+  \foreach \x/\y in {0.3/0.7,1.8/0.2,2.6/0.8,0.8/1.3,1.25/1.7,2.3/1.5,0.2/2.6,1.6/2.7,2.8/2.4} \fill[warm] (\x,\y) circle (0.06);
+  \draw[thick] (1.5,1.25) +(-0.08,-0.08)--+(0.08,0.08) +(-0.08,0.08)--+(0.08,-0.08);
+  \draw[vec,accent] (1.5,1.25)--(1.25,1.7);
+\end{tikzpicture}
+\end{diagram}
+
+%! cells from=ch07/hash
+\begin{slang}{Cells}
+float2 PointIn(float2 cell, float time)
+{
+    float2 random = float2(HashOf(cell), HashOf(cell + 17.0));
+    return cell + 0.5 + 0.4 * sin(time + 6.2832 * random);  // each point circles in its cell
+}
+
+// x = distance to the nearest point, y = to the second nearest, z = a random number of the nearest cell
+float3 CellsAt(float2 p, float time)
+{
+    float2 middle = floor(p);
+    float3 best = float3(100.0, 100.0, 0.0);
+    for (int y = -1; y <= 1; y++)
+    {
+        for (int x = -1; x <= 1; x++)
+        {
+            float2 cell = middle + float2(float(x), float(y));
+            float d = length(p - PointIn(cell, time));
+            if (d < best.x)
+                best = float3(d, best.x, HashOf(cell + 71.0));
+            else if (d < best.y)
+                best.y = d;
+        }
+    }
+    return best;
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float d = CellsAt(s.uv * 6.0, time).x;
+    return float4(d, d, d, 1.0);
+}
+\end{slang}
+
+The search keeps the \emph{two} smallest distances. Where they are equal, two points are equally far away: that is the border between two cells. So \code{y - x} is 0 at the borders and grows inwards.
+
+%! glass from=cells time=1
+\begin{slang}[unbreakable]{Stained glass}
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float3 cells = CellsAt(s.uv * 5.0, time * 0.3);
+    float3 color = 0.5 + 0.5 * cos(6.2832 * (cells.z + float3(0.0, 0.33, 0.67)));
+    color *= color * (1.15 - 0.7 * cells.x);  // light in the middle of a pane
+    float lead = 1.0 - smoothstep(0.05, 0.08, cells.y - cells.x);
+    return float4(lerp(color, float3(0.015, 0.015, 0.02), lead), 1.0);
+}
+\end{slang}
+
+%! giraffe from=cells
+\begin{slang}[unbreakable]{Giraffe}
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 p = s.uv * 5.0;
+    p += 0.12 * float2(sin(p.y * 7.0), sin(p.x * 8.0));                  // less regular
+    float3 cells = CellsAt(p, 0.0);
+    float patch_ = smoothstep(0.1, 0.17, cells.y - cells.x);
+    float3 fur = lerp(float3(0.32, 0.11, 0.03), float3(0.5, 0.22, 0.07), saturate(cells.x * 1.4) * 0.7 + 0.3 * cells.z);
+    return float4(lerp(float3(0.8, 0.66, 0.42), fur, patch_), 1.0);
+}
+\end{slang}
+\shots[0.3]{cells,glass,giraffe}{The distance to the nearest point, and two patterns made of the borders between cells.}
+
+\tutorial{Flowing lava}{a crust of dark rock that floats on glowing magma.}
+
+\step{Plates}
+Cells give us rock plates with cracks between them. Bent coordinates make them irregular.
+
+\step{Glow}
+The cracks are hot. Heat is strongest at the border and falls off quickly. We also let a slow noise decide where the lava is more or less active, so that some areas cool down.
+
+%! lava from=cells drop=ShadeFragment time=2
+\begin{slang}{Lava}
+float NoiseAt(float2 p)
+{
+    float2 cell = floor(p);
+    float2 f = p - cell;
+    f = f * f * (3.0 - 2.0 * f);
+    float top = lerp(HashOf(cell), HashOf(cell + float2(1.0, 0.0)), f.x);
+    float bottom = lerp(HashOf(cell + float2(0.0, 1.0)), HashOf(cell + float2(1.0, 1.0)), f.x);
+    return lerp(top, bottom, f.y);
+}
+
+float LayeredNoise(float2 p)
+{
+    float sum = 0.0;
+    float height = 0.5;
+    for (int i = 0; i < 5; i++)
+    {
+        sum += height * NoiseAt(p);
+        p = float2(p.x * 1.6 - p.y * 1.2, p.x * 1.2 + p.y * 1.6);
+        height *= 0.5;
+    }
+    return sum;
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 p = s.uv * 4.0 + float2(time * 0.05, time * 0.02);
+    p += 0.6 * (float2(LayeredNoise(p * 1.5), LayeredNoise(p * 1.5 + 9.0)) - 0.5);
+    float3 cells = CellsAt(p, time * 0.15);
+    float crack = cells.y - cells.x;
+    float activity = smoothstep(0.25, 0.75, LayeredNoise(p * 0.8 + float2(0.0, time * 0.1)));
+
+    float heat = exp(-crack * lerp(22.0, 7.0, activity)) + 0.35 * exp(-crack * 5.0) * activity;
+    heat *= 0.8 + 0.4 * NoiseAt(p * 5.0 - time * 0.6);
+
+    float rough = LayeredNoise(p * 7.0);
+    float3 rock = lerp(float3(0.006, 0.005, 0.006), float3(0.07, 0.055, 0.05), rough * smoothstep(0.0, 0.3, crack));
+    float3 glow = float3(2.2 * heat, 0.75 * heat * heat, 0.25 * heat * heat * heat * heat);
+    return float4(rock + glow, 1.0);
+}
+\end{slang}
+\shot[0.42]{lava}{Cells, warping and fractal noise, all at once.}
+
+\begin{recap}
+  \item Adding noise to coordinates bends whatever is drawn with them.
+  \item Name the \emph{simple} pattern under a material first (rings, stripes, plates), then disturb it.
+  \item The cosine palette turns one number into smooth colors.
+  \item Cell noise gives the distance to the nearest random point. The difference to the second nearest marks the borders.
+\end{recap}
+
+\begin{exercises}
+  \item Turn the fire into a gas flame: blue at the bottom, small and steady.
+  \item Design a slab of green malachite: rings around several centers, bent by noise. Look at a photo first.
+  \item Make rain rings on a puddle: in each cell, a ring that grows and fades, each with its own start time.
+  \item Snake skin: cells on a sheared grid, each lit from above.
+  \item What happens to the cells if you measure the distance as $|x|+|y|$, or as $\max(|x|,|y|)$? Try both, and use one of them.
+  \item Combine the clouds of \cref{ch07} with lightning that flashes at random moments and lights them from inside.
+\end{exercises}

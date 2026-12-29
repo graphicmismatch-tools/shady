@@ -1,0 +1,299 @@
+\bookchapter{ch05}{Waves and shaping functions}
+
+Between ``the pixel is at $x$'' and ``the color is $y$'' sits a function. The better you know your functions, the more you can draw. In this chapter you build a tool for \emph{seeing} them, get to know the sine wave properly, and use it all for a sunset by the sea and a bouncing ball.
+
+\tutorial{A function plotter}{a graph on your canvas that shows any function you type.}
+
+\step{The idea}
+The graph of $f$ is the set of points where $y=f(x)$. So a pixel at $(x,y)$ belongs to the graph if $y-f(x)$ is (nearly) zero. This difference is positive above the curve and negative below it. That sounds like a signed distance, and we treat it like one.
+
+\step{Coordinates and grid}
+Let $x$ go from $-4$ to $4$ and $y$ too. For the grid we use \code{frac} to get the distance to the nearest whole number.
+
+%! grid from=canvas
+\begin{slang}{Graph paper}
+float2 Centered(float2 uv)
+{
+    return float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+}
+
+// 1 on a line with the given width in pixels, where d is the distance to its middle.
+float Stroke(float d, float width)
+{
+    float pixel = max(fwidth(d), 0.00001);
+    return 1.0 - smoothstep(width * 0.5, width * 0.5 + 1.0, abs(d) / pixel);
+}
+
+float3 GraphPaper(float2 p)
+{
+    float2 nearest = abs(frac(p + 0.5) - 0.5);  // distance to the nearest whole number
+    float lines = max(Stroke(nearest.x, 1.0), Stroke(nearest.y, 1.0));
+    float axes = max(Stroke(p.x, 3.0), Stroke(p.y, 3.0));
+    float3 color = lerp(float3(0.95, 0.95, 0.93), float3(0.7, 0.78, 0.85), lines);
+    return lerp(color, float3(0.25, 0.3, 0.35), axes);
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    return float4(GraphPaper(Centered(s.uv) * 4.0), 1.0);
+}
+\end{slang}
+
+\code{Stroke} divides the distance by the size of a pixel. The result is the distance \emph{in pixels}, so lines have the same thickness wherever they are.
+
+\step{Plot}
+
+%! plot from=grid
+\begin{slang}[unbreakable]{The plotter}
+// The function to show. Change this line!
+float Curve(float x, float time)
+{
+    return sin(x);
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 p = Centered(s.uv) * 4.0;
+    float3 color = GraphPaper(p);
+    color = lerp(color, float3(0.8, 0.12, 0.05), Stroke(p.y - Curve(p.x, time), 5.0));
+    return float4(color, 1.0);
+}
+\end{slang}
+\shots[0.3]{grid,plot}{Graph paper, and the sine function.}
+
+Because \code{fwidth} looks at how fast \code{p.y - Curve(...)} changes, steep parts of the curve are not thinner than flat ones.
+
+Keep this shader. Whenever a formula in this book looks strange, put it into \code{Curve} and look at it. Better still: play with it until you can predict what it will do.
+
+\section{The sine wave}
+
+Imagine a point that travels around a circle with radius 1. Its height above the middle, plotted against the angle that it has covered, is the \term{sine}. The horizontal position is the \term{cosine}, which is the same wave, a quarter turn ahead.
+
+\begin{diagram}{Sine is the height of a point on a circle with radius 1.}
+\begin{tikzpicture}[scale=1.15]
+  \draw[thick] (0,0) circle (1); \draw[->,ink!60] (-1.3,0)--(1.4,0); \draw[->,ink!60] (0,-1.3)--(0,1.4);
+  \draw[vec,accent] (0,0) -- (50:1); \draw[warm,very thick] (50:1) -- ({cos(50)},0) node[midway,right]{$\sin a$};
+  \draw[leaf,very thick] (0,0) -- ({cos(50)},0) node[midway,below]{$\cos a$};
+  \draw (0.3,0) arc (0:50:0.3); \node at (25:0.47) {$a$};
+  \begin{scope}[xshift=2.1cm]
+    \draw[->,ink!60] (0,0)--(5.2,0) node[right]{$a$}; \draw[->,ink!60] (0,-1.3)--(0,1.4);
+    \draw[accent,very thick,domain=0:4.9,samples=80] plot (\x,{sin(\x/4.7*360)});
+    \draw[warm,very thick] (0.65,0)--(0.65,0.766);
+    \draw[dashed,ink!40] (-1.45,0.766)--(0.65,0.766);
+    \node[below,font=\scriptsize] at (2.35,0) {$\pi$}; \node[below right,font=\scriptsize] at (4.6,0) {$2\pi$};
+  \end{scope}
+\end{tikzpicture}
+\end{diagram}
+
+\begin{maths}{radians}
+Shaders measure angles in \term{radians}: the length of the path along a circle with radius 1. The whole circle has the circumference $2\pi\approx 6.2832$, so
+\[ 360^\circ=2\pi,\qquad 180^\circ=\pi\approx3.1416,\qquad 90^\circ=\tfrac{\pi}{2}\approx1.5708,\qquad 1^\circ=\tfrac{\pi}{180}. \]
+\end{maths}
+
+Four knobs shape a wave:
+
+\begin{maths}{amplitude, frequency, phase and offset}
+\[ y=\underbrace{A}_{\text{height}}\,\sin(\;\underbrace{k}_{\text{waves per length}}x+\underbrace{\varphi}_{\text{shift}}\;)+\underbrace{c}_{\text{lift}} \]
+With $k=2\pi n$ you get exactly $n$ waves between $x=0$ and $x=1$. Replace $\varphi$ with $\omega\cdot\text{time}$ and the wave travels: to the \emph{left} when you add, to the \emph{right} when you subtract. To see why, follow the crest, where the angle is $\pi/2$: if $kx-\omega t$ has to stay the same while $t$ grows, then $x$ has to grow too.
+\end{maths}
+
+In \cref{ch01} we used \code{0.5 + 0.5 * sin(time)}. Now you can read it: amplitude one half and lift one half make a wave between 0 and 1.
+
+\begin{tryit}
+Type these into \code{Curve} one by one: \code{sin(x * 3.0)}, \code{2.0 * sin(x - time)}, \code{abs(sin(x))}, \code{sin(x) + 0.3 * sin(x * 5.0)}, \code{sin(x * x)}, \code{sin(x) / x}, \code{sin(x + sin(time) * 3.0)}. Guess each before you press \key{Ctrl+R}.
+\end{tryit}
+
+\section{Adding waves}
+
+One sine looks artificial. Add several with different lengths, heights and speeds, and the pattern stops looking regular. Mathematicians proved that \emph{any} repeating curve can be built this way. Here is the start of a square wave:
+
+%! fourier from=plot
+\begin{slang}[unbreakable]{A square wave from sines}
+// ---- Params ----
+int _Terms; // @param 4 range(1, 30)
+// ---- Functions ----
+float Curve(float x, float time)
+{
+    float sum = 0.0;
+    for (int i = 0; i < _Terms; i++)
+    {
+        float n = float(i) * 2.0 + 1.0;     // 1, 3, 5, 7, ...
+        sum += sin(n * x) / n;
+    }
+    return sum * 2.0;
+}
+\end{slang}
+%= fourier1 from=fourier p._Terms=1
+%= fourier20 from=fourier p._Terms=20
+\shots[0.28]{fourier1,fourier,fourier20}{1, 4 and 20 sine waves with the frequencies 1, 3, 5, \ldots}
+
+\tutorial{Sunset by the sea}{a complete little scene made from gradients, a disc and waves.}
+
+\step{Sky and sun}
+You have all the tools for this already: a gradient, a disc, and a glow that falls off with distance.
+
+%! sunset1 from=canvas
+\begin{slang}[unbreakable]{Sky and sun}
+float2 Centered(float2 uv)
+{
+    return float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+}
+
+float Fill(float d)
+{
+    float pixel = fwidth(d);
+    return 1.0 - smoothstep(-pixel, pixel, d);
+}
+
+float3 SkyColor(float2 p)
+{
+    float3 color = lerp(float3(1.0, 0.35, 0.1), float3(0.12, 0.1, 0.35), smoothstep(-0.1, 1.0, p.y));
+    float d = length(p - float2(0.0, 0.12)) - 0.3;
+    color += float3(1.0, 0.4, 0.1) * exp(-max(d, 0.0) * 4.0) * 0.6;
+    return lerp(color, float3(1.0, 0.85, 0.45), Fill(d));
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    return float4(SkyColor(Centered(s.uv)), 1.0);
+}
+\end{slang}
+
+\step{Layers of waves}
+Each layer is everything below a wavy line. We draw them from far to near. Nearer layers are lower on the canvas, larger, faster and darker. A loop over the layers does it all, with \code{t} running from 0 (far) to 1 (near).
+
+%! sunset2 from=sunset1 time=2
+\begin{slang}[unbreakable]{The sea}
+float WaveHeight(float x, float time)
+{
+    return 0.5 * sin(x * 3.0 + time) + 0.3 * sin(x * 7.0 - time * 1.3) + 0.2 * sin(x * 13.0 + time * 2.1);
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 p = Centered(s.uv);
+    float3 color = SkyColor(p);
+    for (int i = 0; i < 6; i++)
+    {
+        float t = float(i) / 5.0;
+        float level = lerp(0.0, -0.8, t * t);
+        float size = lerp(0.015, 0.09, t);
+        float line_ = level + size * WaveHeight(p.x * lerp(3.0, 1.0, t) + float(i) * 5.3, time * lerp(0.4, 1.0, t));
+        float3 water = lerp(float3(0.9, 0.3, 0.15), float3(0.03, 0.05, 0.15), sqrt(t));
+        color = lerp(color, water, Fill(p.y - line_));
+    }
+    return float4(color, 1.0);
+}
+\end{slang}
+
+\code{float(i) * 5.3} moves every layer to a different part of the wave, or else they would all rise together.
+
+\step{Light on the crests}
+Pixels just below the line get a bright edge, strongest under the sun. The distance below the line is \code{line_ - p.y}, and \code{exp} turns it into a glow. The sun's path is another \code{exp}, this time of $x^2$, a bell curve.
+
+%! sunset3 from=sunset2
+\begin{slang}[unbreakable]{The finished scene}
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 p = Centered(s.uv);
+    float3 color = SkyColor(p);
+    for (int i = 0; i < 6; i++)
+    {
+        float t = float(i) / 5.0;
+        float level = lerp(0.0, -0.8, t * t);
+        float size = lerp(0.015, 0.09, t);
+        float line_ = level + size * WaveHeight(p.x * lerp(3.0, 1.0, t) + float(i) * 5.3, time * lerp(0.4, 1.0, t));
+        float3 water = lerp(float3(0.9, 0.3, 0.15), float3(0.03, 0.05, 0.15), sqrt(t));
+        float path = exp(-p.x * p.x * lerp(12.0, 3.0, t));
+        float crest = exp(-max(line_ - p.y, 0.0) * lerp(60.0, 18.0, t));
+        water += float3(1.0, 0.55, 0.25) * crest * (0.15 + 0.85 * path);
+        color = lerp(color, water, Fill(p.y - line_));
+    }
+    return float4(color, 1.0);
+}
+\end{slang}
+\shots[0.3]{sunset1,sunset2,sunset3}{Sky, sea, and light on the water.}
+
+\section{A box of shaping functions}
+
+Most effects need a value from 0 to 1 with a certain \emph{character}: slow at first, sudden, bouncing back. These are the ones to remember, all for $x$ between 0 and 1:
+
+\begin{diagram}{Six curves that solve most problems.}
+\begin{tikzpicture}[every node/.style={font=\scriptsize}]
+\foreach \name/\expr/\cx/\cy in {{x*x: starts slowly}/{x*x}/0/0,{1-(1-x)*(1-x): ends slowly}/{1-(1-x)^2}/1/0,{smoothstep: both}/{x*x*(3-2*x)}/2/0,
+  {4x(1-x): up and down}/{4*x*(1-x)}/0/1,{exp(-5x): fades out}/{exp(-5*x)}/1/1,{x\^{}8: a spike at the end}/{x^8}/2/1} {
+  \begin{scope}[xshift=\cx*4.4cm,yshift=-\cy*3.2cm]
+  \begin{axis}[book,width=4.9cm,height=3.6cm,xmin=0,xmax=1.08,ymin=0,ymax=1.15,xtick={0,1},ytick={0,1},domain=0:1,title={\texttt{\name}}]
+  \edef\t{\noexpand\addplot[accent,very thick,samples=80,no marks]{\expr};}\t
+  \end{axis}\end{scope}}
+\end{tikzpicture}
+\end{diagram}
+
+\tutorial{A bouncing ball}{motion that feels right, with squash, stretch and a shadow.}
+
+\step{Which curve is a bounce?}
+A thrown ball follows a parabola: fast near the ground, slow at the top. That is \code{4.0 * x * (1.0 - x)} with $x$ going from 0 to 1 during each jump. \code{frac(time)} supplies exactly this $x$.
+
+%! ball1 from=sunset1 time=0.3 drop=SkyColor
+\begin{slang}[unbreakable]{A jump with a parabola}
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 p = Centered(s.uv);
+    float x = frac(time * 1.1);
+    float height = 4.0 * x * (1.0 - x);
+
+    float3 color = p.y > -0.6 ? float3(0.75, 0.85, 0.9) : float3(0.45, 0.6, 0.65);
+    float2 center = float2(0.0, -0.4 + height * 0.9);
+    color = lerp(color, float3(0.9, 0.2, 0.1), Fill(length(p - center) - 0.2));
+    return float4(color, 1.0);
+}
+\end{slang}
+
+\step{Squash and stretch}
+Cartoon animators found in the 1930s that motion looks alive when things deform: flat on impact, long when fast. If we make the ball wider by a factor, we make it lower by the same factor, so that it keeps its size. \code{impact} is 1 near the ground and falls off quickly.
+
+%! ball2 from=ball1 time=0.02
+\begin{slang}[unbreakable]{The finished ball}
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 p = Centered(s.uv);
+    float x = frac(time * 1.1);
+    float height = 4.0 * x * (1.0 - x);
+    float impact = exp(-height * 9.0);                     // 1 on the ground
+    float speed = abs(1.0 - 2.0 * x);                      // 1 at the ground, 0 at the top
+    float wide = 1.0 + 0.45 * impact - 0.18 * speed * (1.0 - impact);
+
+    float3 color = p.y > -0.6 ? float3(0.75, 0.85, 0.9) : float3(0.45, 0.6, 0.65);
+
+    float2 q = p - float2(0.0, -0.62);  // shadow: small and faint when the ball is high
+    float shadow = 1.0 - smoothstep(0.0, 1.0, length(q * float2(3.6 + height * 3.0, 18.0)));
+    color *= 1.0 - 0.6 * shadow * (1.0 - 0.7 * height);
+
+    float2 center = float2(0.0, -0.6 + 0.2 / wide + height * 0.9);
+    float2 local = (p - center) * float2(1.0 / wide, wide);
+    float d = length(local) - 0.2;
+    float3 paint = lerp(float3(0.55, 0.03, 0.05), float3(1.0, 0.3, 0.15), smoothstep(-0.25, 0.2, local.y + local.x * 0.4));
+    paint = lerp(paint, float3(1.0, 0.9, 0.85), exp(-60.0 * dot(local - float2(0.07, 0.09), local - float2(0.07, 0.09)) * 4.0));
+    color = lerp(color, paint, Fill(d));
+    return float4(color, 1.0);
+}
+\end{slang}
+%= ball_b from=ball2 time=0.12
+%= ball_c from=ball2 time=0.42
+\shots[0.28]{ball2,ball_b,ball_c}{On impact, on the way up, and at the top.}
+
+\begin{recap}
+  \item A pixel is on the graph of $f$ when $y-f(x)$ is close to 0. The plotter shows any formula.
+  \item Amplitude, frequency, phase and offset: the four knobs of a wave. \code{0.5 + 0.5 * sin(...)} stays between 0 and 1.
+  \item Sums of waves with unrelated frequencies look natural.
+  \item Pick curves by character: \code{x * x}, \code{exp(-x)}, \code{4x(1-x)}, \code{smoothstep}.
+\end{recap}
+
+\begin{exercises}
+  \item Plot \code{frac(x)}, \code{floor(x)} and \code{x - floor(x)}. What do you notice?
+  \item Find a function that is 1 at every whole number, 0 at every half, and goes in straight lines between them.
+  \item A heartbeat: two short bumps, then a pause. Build it from two terms like \code{exp(-50.0 * (x - 0.2) * (x - 0.2))} with \code{x = frac(time)}, and let a heart or disc throb with it.
+  \item Turn the sunset into a night scene with a moon, using only colors and positions.
+  \item Add a sailing boat to the sunset that moves up and down with the wave it is on.
+  \item Let the ball bounce lower and lower, and start over after five bounces.
+\end{exercises}

@@ -1,0 +1,187 @@
+{
+ "shady": 2,
+ "active": 0,
+ "shaders": [
+  {
+   "shader": "waves1.slang",
+   "mesh": "Plane",
+   "subdivision": 2,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0.6,
+    0.35,
+    3.4
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ],
+   "scale": 3,
+   "time": 1,
+   "baseColor": [
+    0.1,
+    0.45,
+    0.6,
+    1
+   ]
+  },
+  {
+   "shader": "waves2.slang",
+   "mesh": "Plane",
+   "subdivision": 2,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0.6,
+    0.35,
+    3.4
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ],
+   "scale": 3,
+   "time": 1,
+   "baseColor": [
+    0.1,
+    0.45,
+    0.6,
+    1
+   ]
+  },
+  {
+   "shader": "twist.slang",
+   "mesh": "Cube",
+   "subdivision": 5,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0.7,
+    0.35,
+    2.6
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ],
+   "scale": 1,
+   "time": 0.9,
+   "baseColor": [
+    0.95,
+    0.6,
+    0.15,
+    1
+   ]
+  },
+  {
+   "shader": "taper.slang",
+   "mesh": "Cube",
+   "subdivision": 5,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0.7,
+    0.35,
+    2.6
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ],
+   "scale": 1,
+   "time": 0.9,
+   "baseColor": [
+    0.95,
+    0.6,
+    0.15,
+    1
+   ]
+  },
+  {
+   "shader": "morph.slang",
+   "mesh": "Cube",
+   "subdivision": 5,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0.7,
+    0.35,
+    2.6
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ],
+   "scale": 1,
+   "time": 1.05,
+   "baseColor": [
+    0.95,
+    0.6,
+    0.15,
+    1
+   ]
+  },
+  {
+   "shader": "flag.slang",
+   "mesh": "Quad",
+   "subdivision": 5,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0.35,
+    0.15,
+    1.5
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ],
+   "scale": 1,
+   "time": 1.3,
+   "baseColor": [
+    1,
+    1,
+    1,
+    1
+   ]
+  },
+  {
+   "shader": "slime.slang",
+   "mesh": "Sphere",
+   "subdivision": 4,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0.7,
+    0.3,
+    2.1
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ],
+   "time": 2,
+   "baseColor": [
+    0.25,
+    0.8,
+    0.15,
+    1
+   ]
+  }
+ ]
+}

@@ -1,0 +1,471 @@
+\bookchapter{ch26}{Ray marching: worlds without triangles}
+
+In \cref{ch04} you drew shapes on the plane with distance functions, and in \cref{ch13} you sent rays through the pixels of the canvas. Put the two together, and you can make three-dimensional worlds out of nothing but formulas. Shapes melt into each other, repeat forever, and cast soft shadows. This technique is called \term{ray marching} or sphere tracing, and it is behind most of the pictures that shader artists show on the web.
+
+\section{Walking in the dark}
+
+A ray starts at the eye and flies in a direction. Where does it hit the world? For a floor there was a formula. For complicated shapes there is none. But we have a function that tells the distance to the nearest surface.
+
+Imagine you walk through a dark room, and a voice always tells you how far away the nearest object is, but not in which direction. If it says ``2 meters'', you can safely walk 2 meters straight ahead. Then you ask again. If it says ``nearly zero'', you have arrived.
+
+\begin{diagram}{Each circle shows how far the nearest surface is. The ray may always walk to the edge of it.}
+\begin{tikzpicture}[scale=1]
+  \draw[fill=leaf!25] (5.2,1.2) circle(0.9); \draw[fill=warm!25] (3.1,-1.65) circle(0.8);
+  \draw[vec,ink] (0,0)--(8.6,0.35);
+  \foreach \x/\r in {0/2.65,2.65/0.95,3.6/1.13,4.72/0.28} {\draw[accent] ({\x},{\x*0.0407}) circle(\r); \fill[accent] ({\x},{\x*0.0407}) circle(0.06);}
+  \node[left] at (-0.1,0) {eye};
+\end{tikzpicture}
+\end{diagram}
+
+\tutorial{A ball on a floor}{your first ray-marched picture, with light, shadow and contact shade.}
+
+\step{The world as a function}
+\code{WorldDistance} returns the distance to the nearest thing. For a ball, that is the distance to the center minus the radius. For a floor, it is the height above it. The nearest of both is the \code{min}.
+
+\step{March}
+We walk at most 100 steps. We stop when we are very close, or very far away. The camera is the one of \cref{ch13}.
+
+%! march1 from=ch13/cube1 drop=Project,EdgeAt,SegmentDistance,_Distance,_Lens,RotateBy time=0
+\begin{slang}{Marching}
+float WorldDistance(float3 p, float time)
+{
+    float ball = length(p - float3(0.0, 0.5, 0.0)) - 0.5;
+    float ground = p.y;
+    return min(ball, ground);
+}
+
+float March(float3 eye, float3 ray, float time)  // how far until we hit something
+{
+    float t = 0.0;
+    for (int i = 0; i < 100; i++)
+    {
+        float d = WorldDistance(eye + ray * t, time);
+        if (d < 0.0005 * t || t > 40.0)
+            break;
+        t += d;
+    }
+    return t;
+}
+
+float3 RayAt(float2 p, float3 eye, float3 target)
+{
+    float3 forward = normalize(target - eye);
+    float3 right = normalize(cross(forward, float3(0.0, 1.0, 0.0)));
+    float3 up = cross(right, forward);
+    return normalize(forward * 2.0 + right * p.x + up * p.y);
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float3 eye = float3(2.2, 1.6, 2.6);
+    float3 ray = RayAt(Centered(s.uv), eye, float3(0.0, 0.4, 0.0));
+    float t = March(eye, ray, time);
+    float near = 1.0 - saturate((t - 2.0) / 5.0);  // show the distance as gray
+    return float4(near, near, near, 1.0);
+}
+\end{slang}
+
+\step{The normal}
+The distance grows fastest straight away from the surface. So its \emph{gradient} is the normal. We measure it with small steps to all six sides, as in \cref{ch15}.
+
+%! march2 from=march1
+\begin{slang}{Normals and light}
+float3 NormalAt(float3 p, float time)
+{
+    float2 e = float2(0.0008, 0.0);
+    return normalize(float3(WorldDistance(p + e.xyy, time) - WorldDistance(p - e.xyy, time),
+                            WorldDistance(p + e.yxy, time) - WorldDistance(p - e.yxy, time),
+                            WorldDistance(p + e.yyx, time) - WorldDistance(p - e.yyx, time)));
+}
+
+float3 SkyAt(float3 ray)
+{
+    return lerp(float3(0.75, 0.8, 0.85), float3(0.2, 0.4, 0.7), pow(saturate(ray.y), 0.6));
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float3 eye = float3(2.2, 1.6, 2.6);
+    float3 ray = RayAt(Centered(s.uv), eye, float3(0.0, 0.4, 0.0));
+    float t = March(eye, ray, time);
+    float3 color = SkyAt(ray);
+    if (t < 40.0)
+    {
+        float3 p = eye + ray * t;
+        float3 normal = NormalAt(p, time);
+        float3 sun = normalize(float3(-0.5, 0.7, 0.4));
+        float3 paint = p.y < 0.02 ? float3(0.45, 0.42, 0.4) : float3(0.8, 0.2, 0.1);
+        float3 light = float3(1.2, 1.05, 0.85) * saturate(dot(normal, sun)) + float3(0.2, 0.28, 0.4) * (normal.y * 0.5 + 0.5);
+        color = lerp(SkyAt(float3(ray.x, 0.0, ray.z)), paint * light, exp(-t * t * 0.002));
+    }
+    return float4(color, 1.0);
+}
+\end{slang}
+
+\begin{pitfall}[Nearly there]
+The march stops a little \emph{before} the surface, so the height at the floor is not exactly 0. Compare with a small number like 0.02. Too strict a test gives rings of the wrong color.
+\end{pitfall}
+
+\step{Shadow}
+Here we get what \cref{ch11} could not do: a pixel may ask about the rest of the world. Is there something between this point and the sun? March again, from the point towards the light. If we hit something, we are in the shadow.
+
+Even better: if the ray only just \emph{misses} something, we are in the half shadow. The ratio of the distance to the object and the way we have walked is an angle: how much room there is around the ray. This idea by Inigo Quilez makes soft shadows for free.
+
+\step{Contact shade}
+Corners are darker, because less sky reaches them. To measure this \term{ambient occlusion}, walk a few steps along the normal. In the open, the distance to the nearest surface is as large as the way walked. In a corner it is smaller.
+
+%! march3 from=march2
+\begin{slang}{Soft shadows and ambient occlusion}
+float ShadowAt(float3 p, float3 sun, float time)  // 0 in shadow, 1 in the light
+{
+    float light = 1.0;
+    float t = 0.02;
+    for (int i = 0; i < 50; i++)
+    {
+        float d = WorldDistance(p + sun * t, time);
+        light = min(light, 12.0 * d / t);  // 12: how small the sun is
+        t += clamp(d, 0.01, 0.25);
+        if (light < 0.005 || t > 8.0)
+            break;
+    }
+    light = saturate(light);
+    return light * light * (3.0 - 2.0 * light);
+}
+
+float OpenAt(float3 p, float3 normal, float time)  // 1 in the open, less in corners
+{
+    float blocked = 0.0;
+    float weight = 1.0;
+    for (int i = 1; i <= 5; i++)
+    {
+        float way = 0.05 * float(i);
+        blocked += (way - WorldDistance(p + normal * way, time)) * weight;
+        weight *= 0.75;
+    }
+    return saturate(1.0 - 1.8 * blocked);
+}
+
+float3 PaintAt(float3 p, float time)
+{
+    float tile = frac((floor(p.x * 2.0) + floor(p.z * 2.0)) * 0.5) * 2.0;
+    return p.y < 0.02 ? lerp(float3(0.25, 0.23, 0.22), float3(0.5, 0.47, 0.44), tile) : float3(0.8, 0.2, 0.1);
+}
+
+float3 LightScene(float3 eye, float3 ray, float time)
+{
+    float t = March(eye, ray, time);
+    if (t > 40.0)
+        return SkyAt(ray);
+    float3 p = eye + ray * t;
+    float3 normal = NormalAt(p, time);
+    float3 sun = normalize(float3(-0.5, 0.7, 0.4));
+    float direct = saturate(dot(normal, sun));
+    direct *= ShadowAt(p + normal * 0.002, sun, time);
+    float open_ = OpenAt(p, normal, time);
+    float3 light = float3(1.3, 1.1, 0.85) * direct + float3(0.22, 0.3, 0.42) * (normal.y * 0.5 + 0.5) * open_;
+    // light from the floor
+    light += float3(0.12, 0.09, 0.07) * saturate(-normal.y * 0.5 + 0.5) * open_;
+    float3 color = PaintAt(p, time) * light;
+    color += pow(saturate(dot(normal, normalize(sun - ray))), 60.0) * direct * 0.4;
+    return lerp(SkyAt(float3(ray.x, 0.0, ray.z)), color, exp(-t * t * 0.002));
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float a = 0.7 + time * 0.2;
+    float3 eye = float3(sin(a) * 3.4, 1.6, cos(a) * 3.4);
+    float3 ray = RayAt(Centered(s.uv), eye, float3(0.0, 0.4, 0.0));
+    return float4(LightScene(eye, ray, time), 1.0);
+}
+\end{slang}
+\shots[0.31]{march1,march2,march3}{Distance, light, and shadows with contact shade.}
+
+This is a small \emph{engine}. From now on, only \code{WorldDistance} and \code{PaintAt} have to change.
+
+\section{A box of shapes}
+
+\begin{maths}{the distance to a box}
+As in two dimensions (\cref{ch04}), use symmetry and look only at one corner: $\vv q=|\vv p|-\vv b$, where $\vv b$ is half of the size. Outside, negative components do not count: $|\max(\vv q,0)|$. Inside, the nearest wall counts: the largest component of $\vv q$, which is negative. Subtract a radius $r$ from the result, and the edges are rounded.
+\end{maths}
+
+The mathematician and artist Inigo Quilez has collected dozens of such formulas. Here are the most useful:
+
+\begin{snippet}
+float BoxDistance(float3 p, float3 size, float round_)
+{
+    float3 q = abs(p) - size + round_;
+    return length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0) - round_;
+}
+float CapsuleDistance(float3 p, float3 a, float3 b, float radius)
+{
+    float3 along = b - a;
+    float t = saturate(dot(p - a, along) / dot(along, along));
+    return length(p - a - along * t) - radius;
+}
+float RingDistance(float3 p, float big, float small)
+{
+    return length(float2(length(p.xz) - big, p.y)) - small;
+}
+float CylinderDistance(float3 p, float radius, float height)
+{
+    float2 q = float2(length(p.xz) - radius, abs(p.y) - height);
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);
+}
+\end{snippet}
+
+To combine: \code{min(a, b)} for both, \code{max(a, b)} for the overlap, \code{max(a, -b)} to cut $b$ out of $a$. To move a shape, subtract from \code{p}. To rotate it, rotate \code{p} the other way.
+
+\tutorial{A rubber duck}{a smooth body from simple parts.}
+
+\step{Smooth union}
+\code{min} leaves a sharp crease where two shapes meet. We want them to flow into each other. The smooth minimum blends in the region where both distances are about equal:
+
+\begin{maths}{the smooth minimum}
+Let $k$ be the width of the blend and $h=\max\bigl(k-|a-b|,0\bigr)/k$. It is 1 where the distances are equal, and 0 as soon as they differ by more than $k$. Then
+\[ \operatorname{smin}(a,b)=\min(a,b)-\tfrac{k}{4}\,h^2. \]
+In the middle, it lies $\frac k4$ below the ordinary minimum: there is a little extra clay in the crease. At the border $h=0$ and also its slope is 0, so nobody sees where the blend begins.
+\end{maths}
+
+\step{Build it}
+Body, chest, head and tail are ellipsoids and balls that melt together. The beak and the wings are pressed on with a small $k$, the eyes not at all. Scaling the space makes ellipsoids: \code{length(p / size) - 1} is no true distance any more, so we multiply by the smallest size to stay on the safe side.
+
+%! duck from=march3 time=0
+\begin{slang}{A rubber duck}
+float EggDistance(float3 p, float3 size)
+{
+    float k = length(p / size);
+    return (k - 1.0) * min(size.x, min(size.y, size.z)) * 0.95;
+}
+
+float SmoothMin(float a, float b, float k)
+{
+    float h = max(k - abs(a - b), 0.0) / k;
+    return min(a, b) - h * h * k * 0.25;
+}
+
+float BeakAt(float3 p)
+{
+    float upper = EggDistance(p - float3(0.0, 0.93, 0.36), float3(0.12, 0.035, 0.15));
+    float lower = EggDistance(p - float3(0.0, 0.895, 0.33), float3(0.1, 0.03, 0.12));
+    return SmoothMin(upper, lower, 0.02);
+}
+
+float EyeAt(float3 p)
+{
+    return length(float3(abs(p.x), p.y, p.z) - float3(0.115, 1.03, 0.235)) - 0.042;
+}
+
+float WorldDistance(float3 p, float time)
+{
+    float3 q = p;
+    q.y -= 0.01 * sin(time * 3.0);
+    float body = EggDistance(q - float3(0.0, 0.36, -0.05), float3(0.42, 0.36, 0.58));
+    body = SmoothMin(body, length(q - float3(0.0, 0.95, 0.1)) - 0.28, 0.12);
+    body = SmoothMin(body, EggDistance(q - float3(0.0, 0.62, -0.62), float3(0.16, 0.09, 0.22)), 0.25);
+    float3 side = float3(abs(q.x), q.y, q.z);
+    body = SmoothMin(body, EggDistance(side - float3(0.4, 0.45, -0.1), float3(0.07, 0.17, 0.3)), 0.04);
+    return min(min(body, min(BeakAt(q), EyeAt(q))), p.y);
+}
+
+float3 PaintAt(float3 p, float time)
+{
+    float3 q = p;
+    q.y -= 0.01 * sin(time * 3.0);
+    if (p.y < 0.02)
+    {
+        float2 tile = abs(frac(p.xz * 1.5) - 0.5);
+        return lerp(float3(0.3, 0.55, 0.6), float3(0.6, 0.75, 0.75), smoothstep(0.46, 0.48, max(tile.x, tile.y)));
+    }
+    if (EyeAt(q) < 0.004)
+        return float3(0.01, 0.01, 0.015);
+    if (BeakAt(q) < 0.004)
+        return float3(0.9, 0.22, 0.02);
+    return float3(1.0, 0.62, 0.02);
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float a = 0.75 + time * 0.2;
+    float3 eye = float3(sin(a) * 3.6, 1.7, cos(a) * 3.6);
+    float3 ray = RayAt(Centered(s.uv), eye, float3(0.0, 0.52, 0.0));
+    return float4(LightScene(eye, ray, time), 1.0);
+}
+\end{slang}
+
+\code{abs(p.x)} mirrors the world, so one eye and one wing are enough. To find the paint, we ask each part again: which of them is it that we touch?
+
+\section{Endless worlds}
+
+\tutorial{An infinite temple}{one column, repeated forever.}
+
+\step{Repeat space}
+\code{p - n * floor(p / n + 0.5)} folds all of space into one cell, exactly as in \cref{ch06}. One column becomes infinitely many, at no additional cost.
+
+\begin{pitfall}[Neighbors]
+Inside a cell, the function only knows the object in this cell. If that object is far from the center, the one in the next cell may be nearer. Then the step is too long and parts vanish. Keep the shapes away from the borders, or shorten the steps, for example \code{t += d * 0.7}.
+\end{pitfall}
+
+\step{Column}
+A cylinder with flutes: subtract a small cosine of the angle from the radius. A base and a capital are flat boxes. An arch connects two columns: a ring that stands upright.
+
+%! temple from=duck drop=EggDistance,BeakAt,EyeAt time=1
+\begin{slang}{An infinite temple}
+float BoxDistance(float3 p, float3 size, float round_)
+{
+    float3 q = abs(p) - size + round_;
+    return length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0) - round_;
+}
+
+float WorldDistance(float3 p, float time)
+{
+    float3 q = p;
+    q.xz -= 2.0 * floor(p.xz / 2.0 + 0.5);  // a column every 2 units
+    float2 ring = q.xz / max(length(q.xz), 0.0001);
+    float x2 = ring.x * ring.x;
+    // cos of 6 times the angle
+    float flutes = 32.0 * x2 * x2 * x2 - 48.0 * x2 * x2 + 18.0 * x2 - 1.0;
+    flutes = 2.0 * flutes * flutes - 1.0;  // cos of 12 times the angle
+    float column = length(q.xz) - 0.2 + 0.02 * q.y - 0.012 * flutes;
+    float d = max(column, q.y - 2.0);
+    d = min(d, BoxDistance(q - float3(0.0, 0.08, 0.0), float3(0.32, 0.08, 0.32), 0.03));
+    d = min(d, BoxDistance(q - float3(0.0, 2.0, 0.0), float3(0.3, 0.1, 0.3), 0.04));
+
+    // 0 to 2, centered between columns
+    float3 half_ = p - float3(2.0, 0.0, 2.0) * floor(p / 2.0);
+    float vault = 3.0 - p.y;
+    float archX = length(float2(half_.x - 1.0, max(p.y - 2.1, 0.0))) - 0.8;
+    float archZ = length(float2(half_.z - 1.0, max(p.y - 2.1, 0.0))) - 0.8;
+    float stone = max(2.1 - p.y, max(-archX, -archZ));
+    d = min(d, max(stone, -vault - 0.4));
+    return min(min(d, p.y), vault + 0.4) * 0.8;
+}
+
+float3 PaintAt(float3 p, float time)
+{
+    float2 tile = floor(p.xz);
+    float dark = frac((tile.x + tile.y) * 0.5) * 2.0;
+    float3 marble = float3(0.62, 0.55, 0.45);
+    return p.y < 0.02 ? lerp(marble * 0.4, marble, dark) : marble;
+}
+
+float3 LightScene(float3 eye, float3 ray, float time)
+{
+    float t = March(eye, ray, time);
+    float3 p = eye + ray * t;
+    float3 normal = NormalAt(p, time);
+    float open_ = OpenAt(p, normal, time);
+    float3 lamp = eye + float3(-0.6, 0.6, -4.5);  // a lamp that flies ahead
+    float3 way = lamp - p;
+    float d2 = dot(way, way);
+    float direct = saturate(dot(normal, way / sqrt(d2)));
+    float3 color = PaintAt(p, time) * (float3(1.0, 0.6, 0.3) * direct * 6.0 / (d2 + 1.0) + float3(0.1, 0.14, 0.22) * open_);
+    float3 far = float3(0.05, 0.07, 0.12);
+    color = lerp(far, color, exp(-t * 0.11));
+    float miss = length(cross(lamp - eye, ray));  // how closely the ray passes the lamp
+    if (length(lamp - eye) < t)
+        color += float3(1.0, 0.6, 0.3) * 0.02 / (miss * miss + 0.01);
+    return color;
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float3 eye = float3(1.0 + 0.2 * sin(time * 0.5), 1.2, -time);
+    float3 ray = RayAt(Centered(s.uv), eye, eye + float3(0.12, 0.03, -1.0));
+    return float4(LightScene(eye, ray, time), 1.0);
+}
+\end{slang}
+\shots[0.36]{duck,temple}{A duck of eight ellipsoids, and one column that is everywhere.}
+
+\section{Inside of a mesh}
+
+Ray marching does not need a canvas. Start the ray at the surface of any object, and it becomes a window into another world. The eye is at \code{s.position}, and the ray goes along \code{-s.view}.
+
+\tutorial{A box of slime}{moving metaballs inside of a glass cube.}
+
+\step{Into the box}
+In object space the cube reaches from $-0.5$ to $0.5$. We march from the surface inwards, and stop when we leave it.
+
+\step{Metaballs}
+Six balls on paths of sines, joined with the smooth minimum. As they come close, they stretch towards each other and merge.
+
+%! metaballs from=ch12/slime mesh=Cube sub=0 cam=0.7,0.4,2.2 cull=Back drop=LumpAt,_Lumps,_Size,DisplaceVertex,DisplaceNormal,HashOf3,NoiseAt3 time=2 color=[1,1,1,1]
+\begin{slang}{Metaballs in a box}
+float3 DisplaceVertex(ShadyVertex v, float time)
+{
+    return v.position;
+}
+
+float3 DisplaceNormal(ShadyVertex v, float time)
+{
+    return v.normal;
+}
+
+float SmoothMin(float a, float b, float k)
+{
+    float h = max(k - abs(a - b), 0.0) / k;
+    return min(a, b) - h * h * k * 0.25;
+}
+
+float BlobDistance(float3 p, float time)
+{
+    // a puddle
+    float d = p.y + 0.44 + 0.012 * sin(p.x * 14.0 + time * 2.0) * sin(p.z * 12.0 + time);
+    for (int i = 0; i < 6; i++)
+    {
+        float n = float(i);
+        float3 c = float3(sin(time * 0.7 + n * 2.1), sin(time * (0.5 + 0.07 * n) + n * 1.3), cos(time * 0.6 + n * 2.9)) * 0.31;
+        d = SmoothMin(d, length(p - c) - (0.07 + 0.012 * n), 0.16);
+    }
+    return d;
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float3 ray = -s.view;
+    float3 p = s.objectPosition;
+    float3 normal = normalize(s.normal);
+    float fresnel = 0.04 + 0.96 * pow(1.0 - saturate(dot(normal, s.view)), 5.0);
+    float2 border = abs(s.uv - 0.5);
+    float frame = smoothstep(0.485, 0.49, max(border.x, border.y));
+
+    float3 color = float3(0.05, 0.06, 0.08);
+    for (int i = 0; i < 70; i++)
+    {
+        float d = BlobDistance(p, time);
+        if (d < 0.001)
+        {
+            float2 e = float2(0.001, 0.0);
+            float3 n = normalize(float3(BlobDistance(p + e.xyy, time), BlobDistance(p + e.yxy, time), BlobDistance(p + e.yyx, time)) - d);
+            float3 sun = normalize(float3(-0.4, 0.8, 0.5));
+            float wrapped = saturate((dot(n, sun) + 0.4) / 1.4);
+            float edge = pow(1.0 - saturate(dot(n, -ray)), 3.0);
+            color = lerp(float3(0.05, 0.3, 0.05), float3(0.35, 0.95, 0.15), wrapped) + float3(0.5, 0.9, 0.3) * edge * 0.6;
+            color += pow(saturate(dot(n, normalize(sun - ray))), 90.0);
+            break;
+        }
+        p += ray * d;
+        if (max(abs(p.x), max(abs(p.y), abs(p.z))) > 0.51)
+            break;
+    }
+    color = lerp(color, float3(0.7, 0.8, 0.9), fresnel) + normal.y * 0.02;
+    return float4(lerp(color, float3(0.35, 0.37, 0.4), frame), 1.0);
+}
+\end{slang}
+\shot[0.42]{metaballs}{A world inside of six flat squares.}
+
+\begin{recap}
+  \item The distance to the nearest surface is a safe step. Repeat until it is nearly 0.
+  \item The normal is the gradient of the distance.
+  \item March towards the light for shadows, and along the normal for ambient occlusion.
+  \item \code{min}, \code{max}, and the smooth minimum build complicated things from simple ones.
+  \item Folding space repeats an object forever.
+\end{recap}
+
+\begin{exercises}
+  \item Give the duck a hat and a scarf.
+  \item Build your own initials from boxes and capsules, and let them rotate.
+  \item Cut a ball out of a cube, and put a smaller ball inside.
+  \item Let every column of the temple have a different height. (The number of the cell is the \code{floor}.)
+  \item Add one mirror reflection: at the hit point, call \code{LightScene} again with the reflected ray, and make the floor shiny. Shaders cannot call themselves, so you need a second copy of the function.
+  \item Count the steps of the march and show them as a heat map. Where is it expensive, and why?
+\end{exercises}

@@ -1,0 +1,127 @@
+\bookchapter{app-ref}{Reference}
+
+\section{The functions that you define}
+
+\begin{snippet}
+// Where each instance is. Runs once per instance and frame.
+ShadyInstance ComputeInstance(ShadyCompute c, ShadyInstance previous)
+// Where each corner is, in object space. Runs once per vertex.
+float3 DisplaceVertex(ShadyVertex v, float time)
+// Which way it faces. Runs once per vertex.
+float3 DisplaceNormal(ShadyVertex v, float time)
+// The color of a pixel, linear, with alpha. One of these two:
+float4 ShadeFragment(ShadySurface s, float time)
+ShadyMaterial LitSurface(ShadySurface s, float time)
+// Optional: the finished image, once per pixel of the screen.
+float3 PostProcess(float2 uv, float2 texel, float time)
+\end{snippet}
+
+\begin{center}\small
+\begin{tabularx}{\linewidth}{lX}
+\toprule
+\code{ShadyCompute c} & \code{uint id}, \code{uint count}, \code{uint frame}, \code{float time}, \code{deltaTime}, \code{spread}, \code{extrude}\\
+\code{ShadyInstance} & \code{float4 positionScale}, \code{float4 colorExtrude}, and your own \code{float4} members\\
+\code{ShadyVertex v} & \code{float3 position}, \code{float3 normal}, \code{float2 uv}, \code{float extrude}, \code{uint id}\\
+\code{ShadySurface s} & \code{float3 position} (world), \code{objectPosition}, \code{normal}, \code{view} (to the camera), \code{float2 uv}, \code{float3 albedo}, \code{uint id}\\
+\code{ShadyMaterial} & \code{float3 color}, \code{emission}, \code{normal}, \code{float metallic}, \code{roughness}, \code{alpha}\\
+\midrule
+\code{SampleMain(uv)} & The main texture, as \code{float4}\\
+\code{SampleName(uv)} & Any texture declared with \code{SHADY_TEXTURE(Name, slot)}\\
+\code{SceneColor(uv)}, \code{SceneDepth(uv)} & Only in \code{PostProcess}\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\section{Parameters and textures}
+
+\begin{snippet}
+float _Size;       // @param 0.5 range(0, 2)
+float2 _Direction; // @param 1.0, 0.0
+float3 _Tint;      // @param 1.0, 0.5, 0.2 color
+int _Steps;        // @param 4 range(1, 16)
+SHADY_TEXTURE(Detail, 1)
+SHADY_TEXTURE(Height, 2) // @param linear
+\end{snippet}
+
+Parameters go into the block \code{cbuffer Params}, textures below the main one. Slots run from 0 to 5.
+
+\section{Built-in functions}
+
+All of them work on single numbers and, component by component, on vectors, unless noted.
+
+\begin{center}\small
+\begin{tabularx}{\linewidth}{lX}
+\toprule
+\code{abs(x)}, \code{sign(x)} & Without the sign; $-1$, 0 or 1\\
+\code{floor(x)}, \code{ceil(x)}, \code{frac(x)} & Round down, round up, the part after the point\\
+\code{min(a, b)}, \code{max(a, b)} & The smaller, the larger\\
+\code{clamp(x, a, b)}, \code{saturate(x)} & Keep between $a$ and $b$; between 0 and 1\\
+\code{lerp(a, b, t)} & From $a$ to $b$\\
+\code{step(edge, x)} & 0 below the edge, 1 from there on\\
+\code{smoothstep(a, b, x)} & 0 before $a$, 1 after $b$, a soft curve between\\
+\code{sin}, \code{cos}, \code{tan}, \code{asin}, \code{acos}, \code{atan} & Angles in radians\\
+\code{pow(x, y)}, \code{exp(x)}, \code{exp2(x)}, \code{log(x)}, \code{sqrt(x)} & For \code{pow} and \code{sqrt}, $x$ must not be negative\\
+\code{length(v)}, \code{distance(a, b)}, \code{normalize(v)} & Give a number, a number, a unit vector\\
+\code{dot(a, b)}, \code{cross(a, b)} & A number; a perpendicular \code{float3}\\
+\code{reflect(d, n)}, \code{refract(d, n, ratio)} & $d$ points towards the surface\\
+\code{ddx(x)}, \code{ddy(x)}, \code{fwidth(x)} & Change from pixel to pixel. Only in the fragment and post stages\\
+\code{discard} & Throws the pixel away. Only in the fragment stage\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\section{A small toolbox}
+
+These helpers appear again and again in this book. All are portable.
+
+\begin{snippet}
+float2 Centered(float2 uv) // -1 to 1, y up
+{
+    return float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+}
+float2 RotateBy(float2 p, float angle)
+{
+    float c = cos(angle);
+    float s = sin(angle);
+    return float2(p.x * c - p.y * s, p.x * s + p.y * c);
+}
+float AngleOf(float2 p) // -pi to pi
+{
+    float angle = acos(clamp(p.x / max(length(p), 0.000001), -1.0, 1.0));
+    return p.y < 0.0 ? -angle : angle;
+}
+float SmoothMin(float a, float b, float k)
+{
+    float h = max(k - abs(a - b), 0.0) / k;
+    return min(a, b) - h * h * k * 0.25;
+}
+float HashOf(float2 p) // random, 0 to 1
+{
+    float2 q = frac(p * float2(0.3183, 0.3679) + float2(0.11, 0.37)) * 17.0;
+    return frac(q.x * q.y * 13.0 * (q.x + q.y));
+}
+float NoiseAt(float2 p) // soft blobs, 0 to 1
+{
+    float2 cell = floor(p);
+    float2 f = p - cell;
+    f = f * f * (3.0 - 2.0 * f);
+    float a = lerp(HashOf(cell), HashOf(cell + float2(1.0, 0.0)), f.x);
+    float b = lerp(HashOf(cell + float2(0.0, 1.0)), HashOf(cell + float2(1.0, 1.0)), f.x);
+    return lerp(a, b, f.y);
+}
+float3 PaletteOf(float t) // a rainbow, repeats after 1
+{
+    return 0.5 + 0.5 * cos(6.2832 * (t + float3(0.0, 0.33, 0.67)));
+}
+\end{snippet}
+
+\section{Keys in Shady}
+
+\begin{center}\small
+\begin{tabular}{llll}
+\toprule
+\key{Ctrl+R} & compile and show & \key{Ctrl+S} & save\\
+\key{Ctrl+P} & projects & \key{Ctrl+E} & send to the last engine\\
+\bottomrule
+\end{tabular}
+\end{center}

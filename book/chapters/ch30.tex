@@ -1,0 +1,322 @@
+\bookchapter{ch30}{Two masterpieces, and what comes next}
+
+In the old crafts, an apprentice became a master by making one piece that showed everything they had learned. Here are two for you. The steps are larger now, and the explanations shorter. You know the tools.
+
+\section{A magic portal}
+
+\tutorial{The portal}{a swirling gate with sparks, for any game.}
+
+\step{Plan}
+A plan saves hours. We want a disc that swirls into its middle, with a burning edge that frays, and sparks that fly off the rim and are pulled along. From this follows: a \ui{Quad} with many instances. Number 0 is the gate, all others are sparks. \ui{Additive}, since it all glows. Everything is a function of time, so that it works in all engines.
+
+\step{The gate}
+Polar coordinates (\cref{ch06}) without a seam: rather than using the angle for the noise, we \emph{turn} the point by an angle that depends on the radius and the time. Two layers with different speeds make depth.
+
+\step{The rim}
+A ring whose radius is disturbed by noise. $\frac{1}{d}$ of the distance to it glows (\cref{ch05}).
+
+\step{The sparks}
+Each spark lives for one to two seconds, over and over: \code{frac(time / life + random)} is its age. It starts on the ring, flies off along the tangent, slows down and shrinks.
+
+%! portal from=ch10/carved mesh=Quad sub=0 inst=700 blend=Additive cull=None cam=0.35,0.1,2.6 clear=[0.006,0.006,0.014] color=[1,1,1,1] time=3 sendInstances=true
+\begin{slang}{The portal}
+// ---- Params ----
+float3 _Inner;  // @param 0.1, 0.35, 1.0 color
+float3 _Outer;  // @param 1.0, 0.35, 0.05 color
+float _Swirl;   // @param 2.5 range(0, 8)
+// ---- Functions ----
+float RandomOf(uint id, uint salt)
+{
+    uint h = (id + salt * 65537u) * 747796405u + 1403630843u;
+    h = ((h >> ((h >> 28u) + 4u)) ^ h) * 277803737u;
+    h = (h >> 22u) ^ h;
+    return float(h >> 8u) / 16777216.0;
+}
+
+float2 RotateBy(float2 p, float angle)
+{
+    float c = cos(angle);
+    float s = sin(angle);
+    return float2(p.x * c - p.y * s, p.x * s + p.y * c);
+}
+
+ShadyInstance ComputeInstance(ShadyCompute c, ShadyInstance previous)
+{
+    ShadyInstance result = previous;
+    result.positionScale = float4(0.0, 0.0, 0.0, 2.0);
+    result.colorExtrude = float4(1.0, 1.0, 1.0, 0.0);
+    if (c.id > 0u)
+    {
+        float life = 0.8 + 1.2 * RandomOf(c.id, 1u);
+        float age = frac(c.time / life + RandomOf(c.id, 2u));
+        float a = RandomOf(c.id, 3u) * 6.2832 + c.time * 0.9;
+        float fly = 1.0 - (1.0 - age) * (1.0 - age);                          // fast at first
+        float2 rim = float2(cos(a), sin(a));
+        float2 along = float2(-rim.y, rim.x);
+        float2 p = rim * 0.62 + (along * 0.55 + rim * (RandomOf(c.id, 4u) - 0.25) * 0.8) * fly * 0.6;
+        float z = (RandomOf(c.id, 5u) - 0.5) * 0.5 * fly;
+        result.positionScale = float4(p.x, p.y - 0.15 * age * age, z, 0.035 * (1.0 - age) * (0.4 + RandomOf(c.id, 6u)));
+        result.colorExtrude.rgb = lerp(float3(1.0, 0.8, 0.5), _Outer, age) * 1.5;
+    }
+    return result;
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 p = float2(s.uv.x * 2.0 - 1.0, 1.0 - s.uv.y * 2.0);
+    float r = length(p);
+    if (s.id > 0u)  // a spark: a soft dot
+        return float4(s.albedo * saturate(1.0 - r) * saturate(1.0 - r) * 2.0, 1.0);
+
+    float2 deep = RotateBy(p, _Swirl / (r + 0.25) + time * 0.7);
+    float2 near = RotateBy(p, _Swirl * 1.4 / (r + 0.35) + time * 1.3);
+    float clouds = NoiseAt3(float3(deep * 4.0, time * 0.3)) * 0.6 + NoiseAt3(float3(deep * 9.0, time * 0.5)) * 0.4;
+    float wisps = NoiseAt3(float3(near * 6.0, 5.0 + time * 0.4));
+    float inside = smoothstep(0.64, 0.5, r);
+    float3 color = _Inner * (clouds * clouds * 1.1 + pow(wisps, 4.0) * 1.6) * inside;
+    color += float3(0.7, 0.85, 1.0) * exp(-r * 9.0) * 0.9;  // light at the end of the tunnel
+
+    float2 way = p / max(r, 0.001);
+    float frayed = NoiseAt3(float3(RotateBy(way, -time * 0.9) * 3.0, time * 0.9)) - 0.5;
+    float fine = NoiseAt3(float3(RotateBy(way, -time * 1.7) * 9.0, time * 1.5)) - 0.5;
+    float d = abs(r - 0.62 - frayed * 0.09 - fine * 0.05);
+    color += _Outer * 0.02 / (d + 0.008) * smoothstep(0.95, 0.7, r);
+    color += float3(1.0, 0.8, 0.5) * exp(-d * 60.0);
+    return float4(color, 1.0);
+}
+\end{slang}
+
+\step{Finish}
+Add bloom from \cref{ch25} as the \code{PostProcess}, and the portal glows into the scene. Engines have their own bloom, so switch yours off before you send it.
+
+%! portal2 from=portal
+\begin{slang}[unbreakable]{With bloom}
+float3 PostProcess(float2 uv, float2 texel, float time)
+{
+    float3 sum = float3(0.0, 0.0, 0.0);
+    float shift = frac(52.9829189 * frac(dot(floor(uv / texel), float2(0.06711056, 0.00583715)))) * 6.2832;
+    for (int i = 0; i < 64; i++)
+    {
+        float r = (float(i) + 0.5) / 64.0;
+        float a = float(i) * 2.39996 + shift;
+        float3 light = SceneColor(uv + float2(cos(a) * texel.x, sin(a) * texel.y) / texel.y * 0.13 * r);
+        sum += max(light - 0.35, 0.0) * exp(-r * 3.0);
+    }
+    float3 color = SceneColor(uv) + sum / 20.0 * 0.9;
+    return color * (1.0 + color / 9.0) / (1.0 + color) * 1.35;
+}
+\end{slang}
+\shot[0.6]{portal2}{The portal.}
+
+\section{A snow globe}
+
+\tutorial{The snow globe}{a complete world inside of a glass ball.}
+
+\step{Plan}
+The mesh is a \ui{Sphere}. Its surface is glass, so there is Fresnel and a highlight (\cref{ch18}). Inside, we march through a world (\cref{ch26}): a hill of snow, fir trees, and a snowman. Flakes fall in front of it. The base is a second instance: a cylinder, made from the same sphere in the vertex stage.
+
+\step{Into the glass}
+The ray starts at the surface and is bent a little by \code{refract}. Then we march in object space, where the ball has the radius 0.5.
+
+\step{The world}
+The hill is a large ball far below. A fir is three cones, and cones are cheap: a slanted line in the plane of (distance from the axis, height). With \code{abs}, or by repeating around the axis, one tree becomes several.
+
+\step{Snow}
+Flakes live in a grid that falls. We march the ray through a few vertical layers, take the cell for each, and draw a dot at a random place in it.
+
+%! globe from=ch26/metaballs mesh=Sphere sub=4 inst=2 cam=0.35,0.16,2.0 drop=BlobDistance,DisplaceNormal clear=[0.05,0.06,0.1] time=2 sendInstances=true
+\begin{slang}{The snow globe}
+ShadyInstance ComputeInstance(ShadyCompute c, ShadyInstance previous)
+{
+    ShadyInstance result = previous;
+    result.positionScale = float4(0.0, c.id == 0u ? 0.1 : -0.42, 0.0, 1.0);
+    result.colorExtrude = float4(1.0, 1.0, 1.0, 0.0);
+    return result;
+}
+
+float3 DisplaceVertex(ShadyVertex v, float time)
+{
+    if (v.id == 0u)
+        return v.position;
+    float3 p = v.position * 2.0;  // the base: a ball pressed into a cylinder
+    float r = max(length(p.xz), 0.0001);
+    float y = clamp(p.y * 1.6, -1.0, 1.0);
+    float radius = min(r * 1.6, 1.0) * lerp(0.46, 0.38, y * 0.5 + 0.5);
+    return float3(p.x / r * radius, y * 0.12, p.z / r * radius);
+}
+
+float3 DisplaceNormal(ShadyVertex v, float time)
+{
+    float3 p = v.position * 2.0;
+    if (v.id == 0u)
+        return v.normal;
+    return abs(p.y) > 0.78 ? float3(0.0, p.y > 0.0 ? 1.0 : -1.0, 0.0) : normalize(float3(p.x, 0.12, p.z));
+}
+
+float ConeDistance(float3 p, float radius, float height)  // tip at the top, foot at y = 0
+{
+    float2 q = float2(length(p.xz), p.y);
+    float2 slope = normalize(float2(height, radius));
+    return max(dot(q - float2(0.0, height), slope), -q.y);
+}
+
+float TreeDistance(float3 p, float size)
+{
+    p /= size;
+    float d = ConeDistance(p - float3(0.0, 0.08, 0.0), 0.15, 0.2);
+    d = min(d, ConeDistance(p - float3(0.0, 0.18, 0.0), 0.12, 0.17));
+    d = min(d, ConeDistance(p - float3(0.0, 0.27, 0.0), 0.085, 0.14));
+    return min(d, max(length(p.xz) - 0.022, abs(p.y - 0.04) - 0.06)) * size;
+}
+
+float GroundDistance(float3 p)
+{
+    return SmoothMin(length(p - float3(0.0, -1.42, 0.0)) - 1.2, length(p - float3(-0.2, -0.5, -0.16)) - 0.28, 0.12);
+}
+
+float WoodDistance(float3 p)
+{
+    float d = TreeDistance(p - float3(-0.21, -0.23, -0.12), 1.0);
+    d = min(d, TreeDistance(p - float3(0.2, -0.26, -0.14), 0.75));
+    d = min(d, TreeDistance(p - float3(0.02, -0.25, -0.27), 0.9));
+    return min(d, TreeDistance(p - float3(-0.33, -0.27, 0.1), 0.5));
+}
+
+float SnowmanDistance(float3 p)
+{
+    float3 q = p - float3(0.08, -0.2, 0.12);
+    float d = length(q) - 0.085;
+    d = SmoothMin(d, length(q - float3(0.0, 0.105, 0.0)) - 0.062, 0.02);
+    return SmoothMin(d, length(q - float3(0.0, 0.185, 0.0)) - 0.045, 0.015);
+}
+
+float DarkDistance(float3 p)  // hat, eyes and buttons
+{
+    float3 q = p - float3(0.08, -0.2, 0.12);
+    float hat = max(length(q.xz) - 0.03, abs(q.y - 0.245) - 0.028);
+    hat = min(hat, max(length(q.xz) - 0.05, abs(q.y - 0.218) - 0.005));
+    float eyes = length(float3(abs(q.x) - 0.016, q.y - 0.195, q.z - 0.041)) - 0.007;
+    float buttons = min(length(q - float3(0.0, 0.12, 0.062)) - 0.008, length(q - float3(0.0, 0.09, 0.06)) - 0.008);
+    return min(hat, min(eyes, buttons));
+}
+
+float NoseDistance(float3 p)
+{
+    float3 q = p - float3(0.08, -0.018, 0.16);
+    return ConeDistance(float3(q.x, q.z, q.y), 0.01, 0.05);
+}
+
+float GlobeDistance(float3 p)
+{
+    return min(min(GroundDistance(p), WoodDistance(p)), min(SnowmanDistance(p), min(DarkDistance(p), NoseDistance(p))));
+}
+
+float FlakesAt(float3 p, float3 ray, float time)
+{
+    float sum = 0.0;
+    for (int i = 0; i < 7; i++)
+    {
+        float n = float(i);
+        float3 q = p + ray * (0.06 + n * 0.09);  // seven sheets, one behind the other
+        if (dot(q, q) > 0.235)
+            break;
+        float2 g = float2(dot(q, normalize(cross(ray, float3(0.0, 1.0, 0.0)))), q.y) * 13.0;
+        g += float2(sin(time * 0.7 + n) * 0.4, time * (0.8 + 0.1 * n) + n * 3.7);
+        float2 cell = floor(g);
+        float2 place = 0.25 + 0.5 * frac(sin(float2(dot(cell, float2(127.1, 311.7)), dot(cell, float2(269.5, 183.3))) + n) * 43758.5453);
+        sum += smoothstep(0.15, 0.05, length(frac(g) - place)) * step(0.45, frac(place.x * 57.0));
+    }
+    return saturate(sum);
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float3 normal = normalize(s.normal);
+    float3 sun = normalize(float3(-0.45, 0.75, 0.5));
+    if (s.id == 1u)                                                           // the wooden base
+    {
+        float rings = 0.8 + 0.2 * sin(s.objectPosition.y * 90.0 + 2.0 * sin(s.uv.x * 40.0));
+        float3 wood = float3(0.24, 0.085, 0.03) * rings;
+        float gold = step(abs(s.position.y + 0.4), 0.022) * step(normal.y, 0.9);
+        wood = lerp(wood, float3(0.8, 0.5, 0.15), gold);
+        float shine = pow(saturate(dot(normal, normalize(sun + s.view))), 40.0);
+        return float4(wood * (saturate(dot(normal, sun)) + 0.2) + shine * 0.35, 1.0);
+    }
+    float3 p = s.objectPosition;
+    float3 ray = normalize(refract(-s.view, normal, 0.92));
+    // evening sky
+    float3 color = lerp(float3(0.1, 0.16, 0.33), float3(0.35, 0.42, 0.6), saturate(0.5 - ray.y * 1.5 - p.y * 0.5));
+    float t = 0.0;
+    float3 q = p;
+    for (int i = 0; i < 90; i++)
+    {
+        q = p + ray * t;
+        float d = GlobeDistance(q);
+        if (d < 0.0008)
+        {
+            float2 e = float2(0.0008, 0.0);
+            float3 n = normalize(float3(GlobeDistance(q + e.xyy), GlobeDistance(q + e.yxy), GlobeDistance(q + e.yyx)) - d);
+            float light = 1.0;
+            float w = 0.012;
+            for (int j = 0; j < 24; j++)                                      // soft shadow
+            {
+                float room = GlobeDistance(q + n * 0.003 + sun * w);
+                light = min(light, 9.0 * room / w);
+                w += clamp(room, 0.008, 0.06);
+            }
+            float direct = saturate(dot(n, sun)) * saturate(light);
+            float3 paint = float3(0.85, 0.89, 0.97);
+            if (WoodDistance(q) < 0.0015)
+                paint = lerp(float3(0.02, 0.1, 0.05), paint, smoothstep(0.42, 0.62, n.y + 0.2 * sin(q.x * 90.0) * sin(q.z * 80.0)));
+            if (DarkDistance(q) < 0.0015)
+                paint = float3(0.015, 0.015, 0.02);
+            if (NoseDistance(q) < 0.0015)
+                paint = float3(1.0, 0.3, 0.02);
+            color = paint * (float3(1.15, 0.95, 0.75) * direct + float3(0.2, 0.27, 0.45) * (0.6 + 0.4 * n.y));
+            break;
+        }
+        t += d * 0.9;
+        if (dot(q, q) > 0.26)
+            break;
+    }
+    color = lerp(color, float3(0.95, 0.97, 1.0), FlakesAt(p, ray, time) * 0.85);
+
+    float fresnel = 0.03 + 0.97 * pow(1.0 - saturate(dot(normal, s.view)), 4.0);
+    float3 mirror = reflect(-s.view, normal);
+    float window = smoothstep(0.93, 0.945, dot(mirror, sun)) * 0.8 + smoothstep(0.975, 0.98, dot(mirror, normalize(float3(0.7, 0.3, 0.6)))) * 0.25;
+    color = lerp(color, lerp(float3(0.12, 0.13, 0.2), float3(0.6, 0.7, 0.9), mirror.y * 0.5 + 0.5), fresnel) + window;
+    return float4(color, 1.0);
+}
+\end{slang}
+\shot[0.6]{globe}{A small world in glass. It works on any sphere in any engine.}
+
+Look back at \cref{ch01}, at the single line that returned a color. This is the same function.
+
+\section{Projects for you}
+
+The best teacher is a project that is a little too hard. From easy to ambitious:
+
+\begin{enumerate}
+  \item A loading animation that you would like to look at for a minute.
+  \item A set of six icons for a game, made only of distance functions.
+  \item Your name in neon, on a brick wall, with a flickering letter.
+  \item A material that nobody has seen before: woven light, liquid stone, or skin of glass.
+  \item A clock without digits that one can still read.
+  \item A planet for each of your friends.
+  \item An aquarium with fish, light from above, and rising bubbles.
+  \item The four seasons in one meadow, with a slider.
+  \item A music video: every parameter follows the beat.
+  \item Recreate a painting that you love, and then let it move.
+\end{enumerate}
+
+\section{Where to read on}
+
+\begin{itemize}
+  \item Inigo Quilez, \emph{Articles}: distance functions, noise and much more, from the master of the subject.
+  \item Patricio Gonzalez Vivo and Jen Lowe, \emph{The Book of Shaders}: the art of the flat canvas.
+  \item Matt Pharr, Wenzel Jakob and Greg Humphreys, \emph{Physically Based Rendering}: light, completely. Free to read online.
+  \item Tomas Akenine-M\"oller and others, \emph{Real-Time Rendering}: the handbook of the profession.
+  \item The Slang documentation: what the language can do beyond this book, such as generics and automatic differentiation.
+\end{itemize}
+
+And look around you. How does the light fall through your curtain? Why is the puddle dark, but its edge bright? A person who writes shaders sees the world twice: once as it is, and once as a formula that is waiting to be found.

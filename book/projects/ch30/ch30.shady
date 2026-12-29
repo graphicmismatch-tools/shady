@@ -1,0 +1,86 @@
+{
+ "shady": 2,
+ "active": 0,
+ "shaders": [
+  {
+   "shader": "portal.slang",
+   "mesh": "Quad",
+   "subdivision": 0,
+   "instances": 700,
+   "sendInstances": true,
+   "extrudeAmount": 0,
+   "camera": [
+    0.35,
+    0.1,
+    2.6
+   ],
+   "clearColor": [
+    0.006,
+    0.006,
+    0.014
+   ],
+   "blend": "Additive",
+   "cull": "None",
+   "baseColor": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "time": 3
+  },
+  {
+   "shader": "portal2.slang",
+   "mesh": "Quad",
+   "subdivision": 0,
+   "instances": 700,
+   "sendInstances": true,
+   "extrudeAmount": 0,
+   "camera": [
+    0.35,
+    0.1,
+    2.6
+   ],
+   "clearColor": [
+    0.006,
+    0.006,
+    0.014
+   ],
+   "blend": "Additive",
+   "cull": "None",
+   "baseColor": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "time": 3
+  },
+  {
+   "shader": "globe.slang",
+   "mesh": "Sphere",
+   "subdivision": 4,
+   "instances": 2,
+   "sendInstances": true,
+   "extrudeAmount": 0,
+   "camera": [
+    0.35,
+    0.16,
+    2.0
+   ],
+   "clearColor": [
+    0.05,
+    0.06,
+    0.1
+   ],
+   "time": 2,
+   "baseColor": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "cull": "Back"
+  }
+ ]
+}

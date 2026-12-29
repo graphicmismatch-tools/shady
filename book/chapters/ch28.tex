@@ -1,0 +1,193 @@
+\bookchapter{ch28}{When it does not work, and when it is slow}
+
+Every shader is wrong at first. What separates beginners from professionals is not that they make fewer mistakes, but how quickly they find them. A shader cannot print a message or stop at a line. It can only do one thing: show colors. So we let it show us what it thinks.
+
+\section{Reading error messages}
+
+Shady compiles your shader when you press \key{Ctrl+R}, and lists the errors under the editor. The old version keeps running in the meantime.
+
+\begin{itemize}
+  \item \textbf{Fix the first error first.} The others are often only consequences.
+  \item \textbf{Look one line up.} A missing semicolon is reported where the next line starts.
+  \item \textbf{Read the types.} ``Cannot convert \code{float3} to \code{float}'' means that a function got too much, or that a \code{.x} is missing.
+  \item \textbf{Go back.} If you are lost, undo with \key{Ctrl+Z} until it works again, and repeat in smaller steps.
+\end{itemize}
+
+\begin{center}\small
+\begin{tabularx}{\linewidth}{lX}
+\toprule
+\textbf{Symptom} & \textbf{Usual suspects}\\
+\midrule
+Everything black & A multiplication by 0. A light from the wrong side. A division by 0. Alpha is 0\\
+Everything white & Values far above 1. Show the value divided by 10\\
+Single black or flickering dots & Not a number: \code{sqrt} or \code{pow} of a negative number, $0/0$, \code{normalize} of a zero vector\\
+Nothing visible & The object is behind the camera, too small, or its front is culled\\
+Bands instead of a smooth gradient & A \code{floor} somewhere, or whole-number division: \code{1 / 2} is 0\\
+A seam & A coordinate jumps from 1 to 0. \code{fwidth} explodes there\\
+Works here, but not in the engine & Something outside of the portable section, or a rule from \cref{ch29}\\
+Lines or dots that swim & The pattern is finer than the pixels. Use \code{fwidth}, or fade it out\\
+Noise turns into blocks & Coordinates are too large. See below\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\section{Show me the value}
+
+\tutorial{A debugger made of colors}{four ways to look at any number.}
+
+\step{As gray, as color, as sign}
+Return the suspicious value instead of the color. For a value between 0 and 1, gray is fine. For a direction, \code{v * 0.5 + 0.5}. For numbers with a sign, red for negative and green for positive. The \emph{early return} is the most important debugging tool of all: put \code{return float4(x, x, x, 1.0);} into the middle of your function and ignore the rest.
+
+\step{Danger colors}
+This function shows a number and shouts if it is invalid. \code{x == x} is false only for ``not a number'', but compilers like to optimize this test away. The comparison below is safer: with NaN, both comparisons are false.
+
+%! inspect from=ch07/fbm drop=_Zoom
+\begin{slang}[unbreakable]{A value inspector}
+float3 Inspect(float x)
+{
+    if (!(x < 0.0) && !(x >= 0.0))
+        return float3(1.0, 0.0, 1.0);                                  // not a number: magenta
+    if (x > 1.0)
+        return float3(1.0, 0.6, 0.0);                                  // too bright: orange
+    if (x < 0.0)
+        return float3(0.0, 0.2, 1.0) * saturate(-x + 0.2);              // negative: blue
+    float line_ = step(0.93, frac(x * 10.0));                           // a line at each tenth
+    return lerp(float3(x, x, x), float3(0.2, 0.9, 0.3), line_ * 0.6);
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 p = s.uv * 4.0;
+    float x = (LayeredNoise(p) - 0.45) * 4.0;  // the value we want to know about
+    float broken = length(s.uv - float2(0.8, 0.8)) < 0.12 ? sqrt(-1.0 - s.uv.x) : 0.0;
+    return float4(Inspect(x + broken), 1.0);
+}
+\end{slang}
+
+\step{Real digits}
+Sometimes you need the exact number. We can draw digits, like an old pocket calculator, from seven segments. Each digit is a pattern of segments that are on or off, and a pattern of ones and zeros is a \emph{binary number}. For example, a 1 lights the segments 1 and 2, so its number is $2^1+2^2=6$. To test segment $i$, shift the number by $i$ places to the right and look at the last bit.
+
+%! digits from=canvas time=12.345
+\begin{slang}{A shader that writes numbers}
+uint SegmentsOf(float digit)
+{
+    if (digit < 1.0) return 63u;
+    if (digit < 2.0) return 6u;
+    if (digit < 3.0) return 91u;
+    if (digit < 4.0) return 79u;
+    if (digit < 5.0) return 102u;
+    if (digit < 6.0) return 109u;
+    if (digit < 7.0) return 125u;
+    if (digit < 8.0) return 7u;
+    if (digit < 9.0) return 127u;
+    return 111u;
+}
+
+float Bar(float2 p, float2 center, float2 size)
+{
+    float2 q = abs(p - center) - size;
+    return 1.0 - smoothstep(-0.01, 0.01, max(q.x, q.y));
+}
+
+float DigitAt(float2 p, float digit)  // p in a box from 0 to 1, y up
+{
+    uint on = SegmentsOf(digit);
+    float2 wide = float2(0.24, 0.045);
+    float2 high = float2(0.045, 0.17);
+    float ink = float((on >> 0u) & 1u) * Bar(p, float2(0.5, 0.92), wide);
+    ink = max(ink, float((on >> 1u) & 1u) * Bar(p, float2(0.8, 0.71), high));
+    ink = max(ink, float((on >> 2u) & 1u) * Bar(p, float2(0.8, 0.29), high));
+    ink = max(ink, float((on >> 3u) & 1u) * Bar(p, float2(0.5, 0.08), wide));
+    ink = max(ink, float((on >> 4u) & 1u) * Bar(p, float2(0.2, 0.29), high));
+    ink = max(ink, float((on >> 5u) & 1u) * Bar(p, float2(0.2, 0.71), high));
+    return max(ink, float((on >> 6u) & 1u) * Bar(p, float2(0.5, 0.5), wide));
+}
+
+float NumberAt(float2 p, float value)  // 3 digits, a point, 3 digits
+{
+    float ink = 0.0;
+    float column = floor(p.x);
+    if (p.y < 0.0 || p.y > 1.6 || column < 0.0 || column > 5.0)
+        return 0.0;
+    float place = pow(10.0, 2.0 - column);
+    float digit = floor(abs(value) / place + 0.0001);
+    digit -= 10.0 * floor(digit / 10.0);
+    ink = DigitAt(float2(frac(p.x), p.y / 1.6), digit);
+    return max(ink, 1.0 - smoothstep(0.05, 0.08, length(p - float2(3.0, 0.1))));
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 p = float2(s.uv.x, 1.0 - s.uv.y);
+    // any value that is the same everywhere
+    float ink = NumberAt((p - float2(0.08, 0.42)) / 0.14, time);
+    return float4(lerp(float3(0.05, 0.08, 0.06), float3(0.3, 1.0, 0.45), ink), 1.0);
+}
+\end{slang}
+
+The value has to be the same for the whole picture. Print the time, a parameter, or the result of a function at one fixed point.
+
+\step{Compare}
+Show the old version on the left and the new one on the right, split at \code{s.uv.x < 0.5}. The eye is bad at remembering, but excellent at comparing.
+\shots[0.3]{inspect,digits}{The inspector: lines at each tenth, blue for negative, orange for too bright, magenta for invalid. Right: a number.}
+
+\section{Numbers are not exact}
+
+A \code{float} has 32 bits, which gives about 7 decimal digits, wherever the point is. Near 1 the smallest step is $0.0000001$. Near 1000 it is $0.00006$, and near one million it is $0.06$.
+
+\begin{itemize}
+  \item \textbf{Time grows.} After a day, \code{time} is 86\,400 and moves in jerks. Use \code{frac(time * speed)} for things that repeat.
+  \item \textbf{Never compare for equality.} Use \code{abs(a - b) < 0.0001}. Whole numbers that you have made with \code{floor} are an exception.
+  \item \textbf{Round safely.} \code{floor(6.0 / 3.0)} may be 1, since the division can give 1.9999999. Add a bit: \code{floor(x + 0.001)}.
+  \item \textbf{Hashes exaggerate} the last digits. For decisions that two stages share, use whole numbers (\cref{ch21}).
+\end{itemize}
+
+\section{How fast is fast enough?}
+
+\begin{maths}{the budget}
+At 60 pictures per second there are $1000/60\approx16.7$ milliseconds for everything. A 1080p screen has about 2 million pixels. A middle-class graphics card does some $5\cdot10^{12}$ simple operations per second, so in one frame about $8\cdot10^{10}$, or 40\,000 per pixel. That sounds like a lot. But memory is slower than math, the GPU never works perfectly, and a game does not consist of your shader alone. On a phone, divide by 20.
+\end{maths}
+
+\subsection*{What costs time}
+
+\begin{center}\small
+\begin{tabularx}{\linewidth}{lX}
+\toprule
+Nearly free & \code{+}, \code{*}, \code{min}, \code{max}, \code{abs}, \code{saturate}, \code{lerp}, \code{dot}, \code{frac}\\
+A bit more & Division, \code{sqrt}, \code{normalize}, \code{length}\\
+Expensive & \code{sin}, \code{cos}, \code{exp}, \code{pow}, \code{log}, and more so \code{acos}\\
+Very expensive & Texture samples in large numbers, or at scattered places. Loops around all of the above\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\subsection*{What to do}
+
+\begin{enumerate}
+  \item \textbf{Measure first.} Make the window smaller. If it gets much faster, pixels are the problem. If not, look at instances and vertices.
+  \item \textbf{Fewer pixels.} Transparent things that lie on top of each other are drawn again and again, which is called \term{overdraw}. Large, nearly invisible smoke is a classic.
+  \item \textbf{Move work up.} Something that changes slowly across a triangle can be calculated per vertex. Something that is the same everywhere can be a parameter.
+  \item \textbf{Fewer rounds.} Do you see the difference between 8 and 5 layers of noise? Use 5.
+  \item \textbf{Bake.} A formula that never changes can become a texture.
+  \item \textbf{Leave early.} In a ray marcher, first test whether the ray comes anywhere near the object. We did this with the Mandelbulb.
+  \item \textbf{Fade with distance.} Details smaller than a pixel only cause flicker. Remove them.
+\end{enumerate}
+
+\begin{pitfall}[\code{if} does not always save time]
+GPUs work on pixels in groups of 32 or 64 that all do the same step at the same time. If one pixel of the group needs the expensive branch, all wait for it. An \code{if} helps when \emph{large areas} skip it.
+\end{pitfall}
+
+\begin{recap}
+  \item Return early and show the value as a color.
+  \item Magenta for invalid numbers. They come from roots, powers and divisions.
+  \item Floats have 7 digits, no matter how large they are.
+  \item Measure before you optimize. Fewer pixels, fewer rounds, fewer samples.
+\end{recap}
+
+\begin{exercises}
+  \item The following line sometimes makes black dots. Why, and how do you fix it? \code{float x = pow(sin(time + s.uv.x), 2.0);}
+  \item Show with the inspector where the layered noise of \cref{ch07} is below 0.2 and above 0.8.
+  \item Extend the number display by a minus sign.
+  \item Let the noise from \cref{ch07} run with coordinates around 1, 10\,000 and 1\,000\,000. What happens?
+  \item How many times does the ocean of \cref{ch19} call \code{sin} and \code{cos} per vertex? Do not forget the normal.
+\end{exercises}

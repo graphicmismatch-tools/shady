@@ -24,7 +24,7 @@ namespace {
 // From 2026-07-28 on, every request names its version. Before that, clients started with `initialize`.
 constexpr const char* kModernVersion = "2026-07-28";
 constexpr const char* kLegacyVersions[] = {"2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"};
-constexpr const char* kServerInfo = R"({"name": "shady", "title": "Shady", "version": "0.6.0"})";
+constexpr const char* kServerInfo = R"({"name": "shady", "title": "Shady", "version": "0.7.0"})";
 constexpr const char* kInstructions =
     "Shady is a workbench for .slang shaders: a compute pass places instances of a mesh, vertex and fragment draw them, and an optional "
     "PostProcess changes the image. An optional LitSurface lets the engine light the object. A .shady project holds one or more shaders, each with its own mesh, textures and values. "

@@ -1,0 +1,158 @@
+{
+ "shady": 2,
+ "active": 0,
+ "shaders": [
+  {
+   "shader": "none.slang",
+   "mesh": "Plane",
+   "subdivision": 4,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0.6,
+    0.3,
+    3.4
+   ],
+   "clearColor": [
+    0.55,
+    0.68,
+    0.8
+   ],
+   "scale": 9,
+   "baseColor": [
+    0.6,
+    0.55,
+    0.5,
+    1
+   ]
+  },
+  {
+   "shader": "grade.slang",
+   "mesh": "Plane",
+   "subdivision": 4,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0.6,
+    0.3,
+    3.4
+   ],
+   "clearColor": [
+    0.55,
+    0.68,
+    0.8
+   ],
+   "scale": 9,
+   "baseColor": [
+    0.6,
+    0.55,
+    0.5,
+    1
+   ]
+  },
+  {
+   "shader": "duotone.slang",
+   "mesh": "Sphere",
+   "subdivision": 3,
+   "instances": 2,
+   "sendInstances": true,
+   "extrudeAmount": 0,
+   "camera": [
+    0.7,
+    0.25,
+    1.5
+   ],
+   "clearColor": [
+    0.004,
+    0.005,
+    0.012
+   ],
+   "time": 0,
+   "baseColor": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "blend": "Alpha",
+   "cull": "Back"
+  },
+  {
+   "shader": "heat.slang",
+   "mesh": "Sphere",
+   "subdivision": 1,
+   "instances": 200,
+   "sendInstances": true,
+   "extrudeAmount": 0,
+   "camera": [
+    0.6,
+    0.3,
+    4.2
+   ],
+   "clearColor": [
+    0.75,
+    0.78,
+    0.8
+   ],
+   "baseColor": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "time": 0
+  },
+  {
+   "shader": "dither.slang",
+   "mesh": "Sphere",
+   "subdivision": 3,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0.6,
+    0.45,
+    1.7
+   ],
+   "clearColor": [
+    0.55,
+    0.75,
+    0.8
+   ],
+   "time": 0,
+   "baseColor": [
+    0.9,
+    0.08,
+    0.06,
+    1
+   ]
+  },
+  {
+   "shader": "fog.slang",
+   "mesh": "Cube",
+   "subdivision": 0,
+   "instances": 1024,
+   "sendInstances": true,
+   "extrudeAmount": 0,
+   "camera": [
+    0.7,
+    0.2,
+    3.0
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ],
+   "baseColor": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "time": 1.75
+  }
+ ]
+}

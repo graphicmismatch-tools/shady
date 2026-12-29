@@ -1,0 +1,252 @@
+\bookchapter{ch13}{Spaces, matrices and the camera}
+
+How does a point in a three-dimensional world end up at a certain pixel? You have relied on Shady to do this for you. In this chapter you do it yourself: you will draw a rotating cube on the flat canvas, from nothing but formulas. Afterwards the word \emph{matrix} will hold no terror.
+
+\section{Five spaces}
+
+A position is a set of numbers, and numbers only mean something relative to an origin and some axes. ``Three steps forward'' depends on where you stand and where you look. A choice of origin and axes is called a \term{space}, and a vertex passes through several:
+
+\begin{diagram}{The journey of a vertex.}
+\begin{tikzpicture}[node distance=0.9cm]
+  \node[block] (o) {Object}; \node[block,right=of o] (w) {World}; \node[block,right=of w] (v) {View}; \node[block,right=of v] (c) {Clip}; \node[block,right=of c] (s) {Screen};
+  \draw[->,thick] (o)--(w) node[midway,above,font=\scriptsize,align=center]{place it}; \draw[->,thick] (w)--(v) node[midway,above,font=\scriptsize]{camera};
+  \draw[->,thick] (v)--(c) node[midway,above,font=\scriptsize]{perspective}; \draw[->,thick] (c)--(s) node[midway,above,font=\scriptsize]{$\div w$};
+\end{tikzpicture}
+\end{diagram}
+
+\begin{itemize}
+  \item \textbf{Object space:} as the mesh was modelled. The origin is in its middle. \code{v.position} and \code{s.objectPosition}.
+  \item \textbf{World space:} where the object stands in the scene. \code{s.position}, \code{s.normal} and \code{s.view}.
+  \item \textbf{View space:} as seen from the camera. The camera is the origin, $x$ points to the right of the picture and $y$ to the top.
+  \item \textbf{Clip space:} view space after the perspective, still before the division that makes distant things small.
+  \item \textbf{Screen space:} pixels.
+\end{itemize}
+
+Most mistakes with light come from mixing spaces. A normal in object space and a light in world space have nothing to say to each other.
+
+\section{Matrices in one page}
+
+In \cref{ch06} we turned a point by turning the two basic arrows. The idea works for every transformation that keeps straight lines straight and the origin in place: know where $(1,0,0)$, $(0,1,0)$ and $(0,0,1)$ go, and you know where \emph{everything} goes.
+
+\begin{maths}{matrix times vector}
+Let the three basic arrows land on $\vv a$, $\vv b$ and $\vv c$. The point $(x,y,z)$ is $x$ steps along the first, $y$ along the second and $z$ along the third. So it lands on
+\[ x\,\vv a+y\,\vv b+z\,\vv c. \]
+Write the three arrows side by side as columns, and you have a \term{matrix}. ``Matrix times vector'' is only a short way to write the sum above:
+\[ \begin{pmatrix}a_x&b_x&c_x\\a_y&b_y&c_y\\a_z&b_z&c_z\end{pmatrix}\begin{pmatrix}x\\y\\z\end{pmatrix}=x\,\vv a+y\,\vv b+z\,\vv c. \]
+\end{maths}
+
+\begin{center}\small
+\begin{tabular}{ccc}
+\toprule
+Scale & Turn around $z$ & Turn around $y$\\
+\midrule
+$\begin{pmatrix}s&0&0\\0&s&0\\0&0&s\end{pmatrix}$ & $\begin{pmatrix}\cos a&-\sin a&0\\ \sin a&\cos a&0\\0&0&1\end{pmatrix}$ & $\begin{pmatrix}\cos a&0&\sin a\\0&1&0\\-\sin a&0&\cos a\end{pmatrix}$\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Multiplying two matrices gives a new one that does both steps at once. The order matters: turning and then walking forward does not take you where walking forward and then turning does.
+
+\begin{note}[What about moving?]
+Moving is not of this kind, because it does not keep the origin in place. Graphics programs use a trick: add a fourth number that is always 1, and a fourth column that says where the origin goes. $4\times4$ matrices can then move too. In Shady's host code, \code{mul(_ViewProjection, float4(world, 1.0))} does the entire journey from world to clip space this way.
+
+In your own portable code, avoid matrices. Languages disagree on how they are stored and multiplied. The sum of three scaled arrows works everywhere.
+\end{note}
+
+\section{Perspective}
+
+\begin{maths}{similar triangles}
+Put your eye at the origin, looking along the line of sight, and a glass pane at the distance $f$ in front of it. A point with the height $y$ at the distance $d$ appears on the pane at the height $y'$. The small and the large triangle have the same angles, so their sides have the same ratio:
+\[ \frac{y'}{f}=\frac{y}{d}\qquad\Longrightarrow\qquad y'=f\,\frac{y}{d}. \]
+\textbf{Perspective is a division by distance.} Twice as far means half as large. The number $f$ is the zoom of the lens. If the pane goes from $-1$ to $1$ and the lens sees the angle $\alpha$ from bottom to top, then $f=1/\tan(\alpha/2)$.
+\end{maths}
+
+\begin{diagram}{Projection onto a pane at the distance $f$.}
+\begin{tikzpicture}[scale=1]
+  \fill (0,0) circle(0.07) node[left]{eye}; \draw[->,ink!50] (0,0)--(7,0);
+  \draw[very thick,accent] (2.2,-0.4)--(2.2,1.6); \draw[very thick,warm] (6,0)--(6,2.2) node[midway,right]{$y$};
+  \draw[dashed] (0,0)--(6,2.2); \draw[leaf,line width=2pt] (2.2,0)--(2.2,0.807) node[midway,left]{$y'$};
+  \draw[<->] (0,-0.55)--(2.2,-0.55) node[midway,below]{$f$}; \draw[<->] (0,-1.05)--(6,-1.05) node[midway,below]{$d$};
+\end{tikzpicture}
+\end{diagram}
+
+\tutorial{Your own 3D engine}{a spinning wireframe cube on the flat canvas, with your own camera.}
+
+\step{Lines on the canvas}
+Use the canvas from \cref{ch01}. A cube has eight corners and twelve edges. An edge is a line segment, and we have a distance function for that. What we need is a function from a point in space to a point on the canvas.
+
+\step{Turn, move, divide}
+
+%! cube1 from=canvas time=0.6
+\begin{slang}{A wireframe cube}
+// ---- Params ----
+float _Distance; // @param 4.5 range(2, 16)
+float _Lens;     // @param 2.2 range(0.3, 9)
+// ---- Functions ----
+float2 Centered(float2 uv)
+{
+    return float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+}
+
+float2 RotateBy(float2 p, float angle)
+{
+    float c = cos(angle);
+    float s = sin(angle);
+    return float2(p.x * c - p.y * s, p.x * s + p.y * c);
+}
+
+float SegmentDistance(float2 p, float2 a, float2 b)
+{
+    float2 along = b - a;
+    float t = saturate(dot(p - a, along) / dot(along, along));
+    return length(p - a - along * t);
+}
+
+// From object space to the canvas. z of the result is the distance from the camera.
+float3 Project(float3 p, float time)
+{
+    p.xz = RotateBy(p.xz, time * 0.7);          // object to world: spin around y
+    p.yz = RotateBy(p.yz, 0.5);                 // world to view: the camera looks down a little
+    float away = _Distance - p.z;               // the camera stands at z = _Distance
+    return float3(p.xy * _Lens / away, away);
+}
+
+float EdgeAt(float2 p, float3 a, float3 b, float time)
+{
+    float3 from = Project(a, time);
+    float3 to = Project(b, time);
+    float d = SegmentDistance(p, from.xy, to.xy);
+    float width = 0.03 / ((from.z + to.z) * 0.5);   // far lines are thinner
+    return 1.0 - smoothstep(width, width + 0.006, d);
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 p = Centered(s.uv);
+    float light = 0.0;
+    for (int i = 0; i < 4; i++)
+    {
+        float a = frac(float(i) * 0.5) * 4.0 - 1.0;     // -1, 1, -1, 1
+        float b = i < 2 ? -1.0 : 1.0;                   // -1, -1, 1, 1
+        light = max(light, EdgeAt(p, float3(-1.0, a, b), float3(1.0, a, b), time));   // along x
+        light = max(light, EdgeAt(p, float3(a, -1.0, b), float3(a, 1.0, b), time));   // along y
+        light = max(light, EdgeAt(p, float3(a, b, -1.0), float3(a, b, 1.0), time));   // along z
+    }
+    float3 color = lerp(float3(0.02, 0.05, 0.08), float3(0.3, 1.0, 0.7), light);
+    return float4(color, 1.0);
+}
+\end{slang}
+
+Everything that happens between a 3D model and your screen is in \code{Project}: turn the object, turn the world in front of the camera, move it away, and divide by the distance.
+
+\step{Play with the lens}
+Drag \code{_Distance} and \code{_Lens} in opposite directions, so that the cube keeps its size on the canvas. From close by with a wide lens, the cube looks dramatic, with a huge front side. From far away with a long lens it looks flat. Film directors do this with a moving camera and call it a \emph{dolly zoom}.
+%= cube_wide from=cube1 p._Distance=2.6 p._Lens=0.95
+%= cube_tele from=cube1 p._Distance=15 p._Lens=9
+\shots[0.28]{cube_wide,cube1,cube_tele}{Wide lens from nearby, normal, and a long lens from far away.}
+
+\section{Where the camera looks}
+
+A camera that can stand anywhere needs three arrows: forward, right and up. From two positions, the eye and the target, we can build them all with cross products:
+
+\begin{maths}{look-at}
+\begin{align*}
+\text{forward}&=\operatorname{normalize}(\text{target}-\text{eye})\\
+\text{right}&=\operatorname{normalize}(\text{forward}\times(0,1,0))\\
+\text{up}&=\text{right}\times\text{forward}
+\end{align*}
+The view-space coordinates of a point $\vv p$ are how far it lies along each arrow. That is three dot products of $\vv p-\text{eye}$ with right, up and forward.
+\end{maths}
+
+\tutorial{A flight over a grid}{a retro landscape with a moving camera, drawn backwards.}
+
+\step{From pixel to ray}
+The wireframe asked: ``where on the canvas is this point?'' We can also ask the opposite: ``which direction in the world does this pixel look at?'' It is \code{forward * lens + right * x + up * y}. That arrow is called a \term{ray}.
+
+\step{Hit the ground}
+
+\begin{maths}{ray and ground}
+The ray starts at the eye $\vv o$ and goes in the direction $\vv r$. After $t$ steps it is at $\vv o+t\,\vv r$. The ground is where the height is 0:
+\[ o_y+t\,r_y=0\qquad\Longrightarrow\qquad t=-\frac{o_y}{r_y}. \]
+If $r_y\ge0$, the ray goes up and never hits the ground: that pixel shows the sky.
+\end{maths}
+
+%! retro from=cube1 drop=Project,EdgeAt,SegmentDistance,_Distance,_Lens time=2
+\begin{slang}{Retro flight}
+// ---- Params ----
+float _Speed; // @param 3.0 range(0, 10)
+// ---- Functions ----
+float3 SkyAt(float3 ray)
+{
+    float3 color = lerp(float3(0.75, 0.05, 0.45), float3(0.02, 0.0, 0.1), smoothstep(0.0, 0.5, ray.y));
+    float2 q = float2(ray.x, ray.y - 0.17);
+    float d = length(q) - 0.2;
+    float gaps = step(0.35 + q.y * 2.0, frac(q.y * 28.0));            // stripes through the sun
+    float sun = (1.0 - smoothstep(-0.004, 0.004, d)) * (q.y > 0.05 ? 1.0 : gaps);
+    color += float3(0.9, 0.2, 0.3) * exp(-max(d, 0.0) * 9.0) * 0.4;
+    return lerp(color, lerp(float3(1.0, 0.1, 0.35), float3(1.0, 0.8, 0.15), smoothstep(-0.2, 0.2, q.y)), sun);
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 p = Centered(s.uv);
+    float3 eye = float3(0.4 * sin(time * 0.5), 1.0 + 0.2 * sin(time * 0.7), -time * _Speed);
+    float3 target = eye + float3(0.1 * cos(time * 0.5), -0.02, -1.0);
+    float3 forward = normalize(target - eye);
+    float3 right = normalize(cross(forward, float3(0.0, 1.0, 0.0)));
+    float3 up = cross(right, forward);
+    float3 ray = normalize(forward * 1.5 + right * p.x + up * p.y);
+
+    float3 color = SkyAt(ray);
+    if (ray.y < 0.0)
+    {
+        float t = -eye.y / ray.y;
+        float3 hit = eye + ray * t;
+        float2 cell = abs(frac(hit.xz + 0.5) - 0.5);  // distance to the nearest grid line
+        float width = 0.015 + 0.003 * t;
+        float glow = exp(-min(cell.x, cell.y) / width);
+        color = float3(0.03, 0.0, 0.07) + float3(0.1, 0.8, 1.0) * glow * 1.3;
+        // fog hides the horizon
+        color = lerp(SkyAt(float3(ray.x, 0.0, ray.z)), color, exp(-t * 0.07));
+    }
+    return float4(color, 1.0);
+}
+\end{slang}
+\shot[0.42]{retro}{A world without a single triangle. Each pixel sends out a ray and looks at what it hits.}
+
+This backwards method is \term{ray casting}. In \cref{ch26} we give the rays more than a flat floor to hit.
+
+\section{Sizes in the world and on the screen}
+
+One more tool while we are here. Sometimes an effect should have the same size on the screen, no matter how far away the object is. The distance from the camera cannot be read from \code{s} directly, but \code{fwidth} knows how large a pixel is in any unit:
+
+%! grid3d from=ball mesh=Plane scale=8 cam=0.6,0.3,6
+\begin{slang}[unbreakable]{An endless grid with lines of constant width}
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 p = s.position.xz * 2.0;
+    float2 pixel = fwidth(p);
+    float2 d = abs(frac(p + 0.5) - 0.5) / max(pixel, 0.00001);        // in pixels
+    float2 lines = 1.0 - smoothstep(0.8, 1.8, d);
+    lines *= 1.0 - smoothstep(0.2, 0.6, pixel);  // fade before they become noise
+    float light = max(lines.x, lines.y);
+    return float4(lerp(float3(0.08, 0.1, 0.13), float3(0.6, 0.75, 0.9), light), 1.0);
+}
+\end{slang}
+\shot[0.5]{grid3d}{Lines that are equally thin near and far, and that fade before they would flicker.}
+
+\begin{recap}
+  \item Coordinates only make sense within a space. Compare directions only within the same one.
+  \item A matrix is a list of where the basic arrows go.
+  \item Perspective is a division by the distance. The focal length is the zoom.
+  \item \code{forward}, \code{right} and \code{up} make a camera. Built with two cross products, they turn a pixel into a ray.
+\end{recap}
+
+\begin{exercises}
+  \item Draw a wireframe pyramid in place of the cube.
+  \item Let the cube turn around all three axes. Does the order of the rotations matter? Try it.
+  \item Make the corners of the cube glow with discs whose size depends on the distance.
+  \item Replace the ground grid by a checkerboard, and then by water with stripes of light.
+  \item Add mountains to the retro flight: a jagged line on the horizon, made from layered noise over the angle of the ray.
+  \item An orthographic camera has no perspective. Which line of \code{Project} do you change?
+\end{exercises}

@@ -1,0 +1,196 @@
+\bookchapter{ch24}{The finished image: color}
+
+When everything is drawn, one more shader can run: over the whole image, pixel by pixel. This is called \term{post-processing}. Film crews call it the color grade, photographers the darkroom. In this chapter we change the colors of the image, and in the next we mix neighboring pixels.
+
+\section{One more stage}
+
+Define a function named \code{PostProcess}, and Shady draws the scene into a texture first and then calls your function for each pixel of the screen:
+
+\begin{snippet}
+float3 PostProcess(float2 uv, float2 texel, float time)
+{
+    return SceneColor(uv);
+}
+\end{snippet}
+
+\code{uv} goes from the upper left $(0,0)$ to the lower right $(1,1)$, \code{texel} is the size of one pixel, \code{SceneColor(uv)} is the image, and \code{SceneDepth(uv)} is the distance from the camera. The color is linear, and it can be \emph{brighter than 1}. That is valuable: a lamp and a white sheet of paper are still different.
+
+All examples in this chapter work on top of any scene. We use the valley from \cref{ch20} and others. Add the function to your favorite shader.
+
+\tutorial{Your own color grade}{exposure, contrast, saturation, tones, vignette and grain, one line each.}
+
+\step{Exposure}
+A camera with twice the exposure time collects twice as much light. Photographers count in \emph{stops}: each doubles. So the factor is $2^{\text{stops}}$, in code \code{exp2(stops)}.
+
+\step{Tone mapping}
+Brighter than 1 cannot be shown. Without help, all bright parts are cut off to the same flat white. Film reacts gently: bright tones are squeezed together before they reach white.
+
+\begin{maths}{squeezing infinity into one}
+Reinhard's curve $\frac{x}{1+x}$ maps $[0,\infty)$ to $[0,1)$. For small $x$ it is nearly $x$, so dark tones are unchanged, but 1 becomes only $\frac12$. An extended version lets you choose the value $w$ that should become white:
+\[ f(x)=\frac{x\,(1+x/w^2)}{1+x}\qquad\text{(check: } f(w)=\tfrac{w(1+1/w)}{1+w}=1\text{)}. \]
+\end{maths}
+
+\begin{diagram}{Cut off (dashed), $x/(1+x)$ (blue), and the extended curve for $w=3$ (orange).}
+\begin{tikzpicture}\begin{axis}[book,xmin=0,xmax=3.2,ymin=0,ymax=1.15,xtick={1,2,3},ytick={0.5,1},domain=0:3.2,samples=80]
+\addplot[ink,dashed,thick]{min(x,1)}; \addplot[accent,very thick]{x/(1+x)}; \addplot[warm,very thick,domain=0:3]{x*(1+x/9)/(1+x)};
+\end{axis}\end{tikzpicture}
+\end{diagram}
+
+\step{Contrast and saturation}
+Contrast pushes colors away from a middle gray, saturation pushes them away from their own gray. Both are a \code{lerp} with a factor above 1: \emph{extrapolation}. The eye is most sensitive to green, so the gray value of a color is $0.2126\,r+0.7152\,g+0.0722\,b$.
+
+\step{Two tones}
+In cinema you often see bluish-green shadows with orange lights. Skin is orange, so people stand out against the cold background. We tint shadows and lights separately, by the brightness.
+
+\step{Vignette and grain}
+Lenses are darker in the corners, which also guides the eye to the middle. And a tiny bit of noise that changes in each frame hides bands in smooth gradients.
+
+%! none from=ch20/land3
+\begin{slang}[unbreakable]{Untouched}
+float3 PostProcess(float2 uv, float2 texel, float time)
+{
+    return SceneColor(uv);
+}
+\end{slang}
+
+%! grade from=none
+\begin{slang}{A complete color grade}
+// ---- Params ----
+float _Stops;        // @param 0.5 range(-3, 3)
+float _White;        // @param 2.5 range(1, 8)
+float _Contrast;     // @param 1.15 range(0.5, 2)
+float _Saturation;   // @param 1.15 range(0, 2)
+float3 _ShadowTint;  // @param 0.8, 1.0, 1.15
+float3 _LightTint;   // @param 1.1, 1.0, 0.85
+float _Vignette;     // @param 0.45 range(0, 1)
+float _Grain;        // @param 0.03 range(0, 0.2)
+// ---- Functions ----
+float GrayOf(float3 color)
+{
+    return dot(color, float3(0.2126, 0.7152, 0.0722));
+}
+
+float3 PostProcess(float2 uv, float2 texel, float time)
+{
+    float3 color = SceneColor(uv) * exp2(_Stops);
+    float2 q = uv - 0.5;
+    color *= 1.0 - _Vignette * smoothstep(0.1, 0.6, dot(q, q) * 1.4);
+
+    color = color * (1.0 + color / (_White * _White)) / (1.0 + color);  // tone mapping
+    float gray = GrayOf(color);
+    color = lerp(float3(gray, gray, gray), color, _Saturation);
+    color *= lerp(_ShadowTint, _LightTint, smoothstep(0.0, 0.5, gray));
+    color = 0.18 * pow(max(color, 0.0) / 0.18, float3(_Contrast, _Contrast, _Contrast));
+
+    float random = frac(sin(dot(uv + frac(time), float2(12.9898, 78.233))) * 43758.5453);
+    color += (random - 0.5) * _Grain * sqrt(max(color, 0.0));
+    return saturate(color);
+}
+\end{slang}
+
+The contrast is a power here. In linear light, this looks more even than a \code{lerp}, and middle gray (0.18, not 0.5: remember \cref{sec:gamma}) stays where it is.
+
+\step{Looks}
+Save different sets of values as shaders of a project. A few to start with:
+%= bleach from=grade p._Saturation=0.35 p._Contrast=1.45 p._Stops=0.8
+%= dream from=grade p._ShadowTint=1.25,0.9,1.3 p._LightTint=1.15,0.95,0.9 p._Contrast=0.85 p._Stops=0.9 p._Vignette=0.2
+%= night from=grade p._Stops=-1.6 p._Saturation=0.45 p._ShadowTint=0.45,0.75,1.5 p._LightTint=0.6,0.85,1.3 p._Contrast=1.1
+\shots[0.31]{none,grade,bleach}{Untouched, graded, and like an old war film: little saturation, much contrast.}
+\shots[0.31]{dream,night}{Dreamy with violet shadows, and ``day for night'', the trick with which westerns shot their night scenes at noon.}
+
+\section{Colors by brightness}
+
+\tutorial{Heat camera, duotone and poster}{replace every color by a new one.}
+
+\step{Gradients}
+Compute the gray value, and use it to look up a new color. With two colors this is a duotone, as in modern web design. With a palette it is a heat camera.
+
+%! duotone from=ch20/planet2
+\begin{slang}[unbreakable]{Duotone}
+// ---- Params ----
+float3 _Dark;  // @param 0.12, 0.0, 0.25 color
+float3 _Light; // @param 1.0, 0.75, 0.3 color
+// ---- Functions ----
+float3 PostProcess(float2 uv, float2 texel, float time)
+{
+    float gray = pow(saturate(dot(SceneColor(uv), float3(0.2126, 0.7152, 0.0722))), 0.4545);
+    return lerp(_Dark, _Light, smoothstep(0.0, 1.0, gray));
+}
+\end{slang}
+
+%! heat from=ch22/bounce
+\begin{slang}[unbreakable]{Heat camera}
+float3 PostProcess(float2 uv, float2 texel, float time)
+{
+    float t = pow(saturate(dot(SceneColor(uv), float3(0.4, 0.4, 0.2))), 0.4545);
+    t = 1.0 - t;
+    float3 color = saturate(float3(t * 3.0 - 0.9, t * 2.6 - 1.5, sin(t * 6.2832) * 0.6 + max(t * 5.0 - 4.0, 0.0)));
+    float line_ = 0.93 + 0.07 * sin(uv.y / texel.y * 1.5);
+    return color * line_;
+}
+\end{slang}
+
+\step{Few colors}
+A poster is printed with a small number of colors. Rounding to steps gives hard borders. Old computers with 16 colors helped themselves by \term{dithering}: they mixed two colors in a fine pattern, so that the eye sees the ones in between. Add a small pattern \emph{before} you round. We use a formula by Jorge Jimenez that looks like noise, but spreads its values very evenly.
+
+%! dither from=ch17/apple1 ss=1 size=400x300
+\begin{slang}[unbreakable]{Four shades per channel, with dithering}
+// ---- Params ----
+float _Steps;  // @param 3.0 range(1, 16)
+float _Dither; // @param 1.0 range(0, 1)
+// ---- Functions ----
+float3 PostProcess(float2 uv, float2 texel, float time)
+{
+    float2 pixel = floor(uv / texel);
+    float pattern = frac(52.9829189 * frac(dot(pixel, float2(0.06711056, 0.00583715))));
+    float3 color = pow(saturate(SceneColor(uv)), float3(0.4545, 0.4545, 0.4545));  // round in sRGB
+    color = floor(color * _Steps + 0.5 + (pattern - 0.5) * _Dither) / _Steps;
+    return pow(saturate(color), float3(2.2, 2.2, 2.2));
+}
+\end{slang}
+%= poster from=dither p._Dither=0
+\shots[0.235]{duotone,heat,poster,dither}{Duotone, heat camera, four shades per channel, and the same number of shades with dithering.}
+
+\section{Depth}
+
+\code{SceneDepth(uv)} knows how far each pixel is from the camera. Where nothing was drawn, it is very large. That allows fog without touching any material:
+
+\begin{maths}{fog}
+Each meter of fog lets the same fraction of light through. After the distance $d$, $e^{-kd}$ of it is left. The rest is replaced by the color of the fog: \code{lerp(fog, color, exp(-k * d))}. With $e^{-(kd)^2}$, the near stays clear for longer.
+\end{maths}
+
+%! fog from=ch21/field cam=0.7,0.2,3.0 time=1.75
+\begin{slang}[unbreakable]{Fog and a scanner}
+// ---- Params ----
+float _Density; // @param 0.33 range(0, 1)
+// ---- Functions ----
+float3 PostProcess(float2 uv, float2 texel, float time)
+{
+    float d = SceneDepth(uv);
+    float3 fog = lerp(float3(0.55, 0.65, 0.75), float3(0.8, 0.72, 0.62), 1.0 - uv.y);
+    float left = exp(-d * d * _Density * _Density);
+    float3 color = lerp(fog, SceneColor(uv), left);
+    float ring = frac(time * 0.3) * 6.0;  // a wave runs into the depth
+    float behind = ring - d;
+    float glow = behind > 0.0 && d < 50.0 ? exp(-behind * 7.0) : 0.0;
+    return color + float3(0.05, 0.9, 0.7) * glow * (1.0 - ring / 6.0) * 1.2;
+}
+\end{slang}
+\shot[0.42]{fog}{Fog from the depth, and the scanner known from science fiction games.}
+
+\begin{recap}
+  \item \code{PostProcess} runs for each pixel of the finished image, in linear light.
+  \item Order: exposure, tone mapping, then color, then grain.
+  \item Saturation and contrast push colors away from a gray.
+  \item Dithering trades resolution for more shades.
+  \item \code{SceneDepth} gives fog and effects that move through space.
+\end{recap}
+
+\begin{exercises}
+  \item Recreate the look of your favorite film with the grade.
+  \item Turn everything gray except for red. (How do you measure ``how red''?)
+  \item Make a fade between two looks that wipes across the screen.
+  \item Write a night-vision device: green, noisy, a round field of view, with lines.
+  \item Let fog lie only in the lower part of the image, moving with noise.
+  \item Reduce the image to the four greens of the first handheld consoles, with dithering.
+\end{exercises}

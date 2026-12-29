@@ -115,9 +115,10 @@ Unity and Unreal read the section as HLSL, Godot reads it as GLSL. These rules k
 |-------|-----|
 | `(float3)0` | `float3(0.0, 0.0, 0.0)` |
 | `float x = 1;` | `float x = 1.0;` |
+| `pow(color, 2.2)` with a vector | `pow(color, float3(2.2, 2.2, 2.2))` |
 | `mul(m, v)`, matrices | Vector math, `dot`, `cross` |
 | `static const` globals | Local variables |
-| `_MainTex`, buffers, `_Time` | `SampleMain(uv)`, the function parameters, or [your own parameters](2-shader-contract.md#your-own-parameters) |
+| `_MainTex`, buffers, `_Time`, `_Scale`, `_InstanceCount` and the other controls of the preview | `SampleMain(uv)`, the function parameters, or [your own parameters](2-shader-contract.md#your-own-parameters) |
 | Calling a function that is defined further down | Put helpers above the code that uses them |
 | `_Count == 7` when `_Count` is a `uint` | `_Count == 7u` |
 | Generics, interfaces, `let`, `var` | Plain functions and structs |

@@ -1,0 +1,303 @@
+\bookchapter{ch17}{Stylized shading}
+
+Realism is only one goal. Cartoons, comics, pencil drawings and oil paintings leave things out and exaggerate others, and a shader can do both. The recipe is always the same: calculate the light as before, then do \emph{something unusual} with the result.
+
+\section{Toon shading}
+
+A cartoonist does not paint soft transitions. There is a light color and a shadow color, with a sharp border. So we take the smooth dot product and cut it into steps.
+
+\tutorial{A cartoon apple}{shaping a ball, two-tone light, a crisp highlight and an ink outline.}
+
+\step{An apple from a ball}
+Look at an apple from the side. Compared to a ball, it is pulled in at the top and at the bottom, and it is widest a bit above the middle. We describe this with the height $y$ and the distance from the axis.
+
+%! apple1 from=ch12/slime drop=LumpAt,_Lumps,_Size,HashOf3,NoiseAt3 sub=3 cam=0.6,0.45,1.7 time=0 color=[0.9,0.08,0.06,1] clear=[0.55,0.75,0.8]
+\begin{slang}[unbreakable]{The shape, with ordinary light}
+float3 DisplaceVertex(ShadyVertex v, float time)
+{
+    float3 p = v.position * 2.0;                                   // radius 1
+    float side = length(p.xz);  // 0 on the axis, 1 at the equator
+    float pinch = exp(-side * side * 7.0);                         // only near the axis
+    p.xz *= 1.0 + 0.13 * p.y;                                      // broad shoulders
+    p.y -= (p.y > 0.0 ? 0.55 : -0.28) * pinch;                     // dimples
+    p.y *= 0.92;
+    return p * 0.5;
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float light = saturate(dot(normalize(s.normal), normalize(float3(-0.4, 0.8, 0.5))));
+    return float4(s.albedo * (0.2 + 0.8 * light), 1.0);
+}
+\end{slang}
+
+\step{Two tones}
+Two parameters control the cut: where it is, and how soft. The shadow is not just darker. It is tinted, here towards purple. Painters have known this trick for centuries: a shadow with a color of its own looks lively, a gray one looks dirty.
+
+%! apple2 from=apple1
+\begin{slang}[unbreakable]{Two tones}
+// ---- Params ----
+float _Edge;       // @param 0.15 range(-1, 1)
+float _Softness;   // @param 0.03 range(0.001, 0.5)
+float3 _ShadeTint; // @param 0.45, 0.25, 0.55 color
+// ---- Functions ----
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float3 normal = normalize(s.normal);
+    float3 sun = normalize(float3(-0.4, 0.8, 0.5));
+    float lit = smoothstep(_Edge - _Softness, _Edge + _Softness, dot(normal, sun));
+    float3 color = s.albedo * lerp(_ShadeTint, float3(1.0, 1.0, 1.0), lit);
+    return float4(color, 1.0);
+}
+\end{slang}
+
+\step{Highlight, rim and paint}
+The highlight and the rim get the same treatment: calculate, then cut. Around the stem, the apple is yellowish green, with streaks that run down.
+
+%! apple3 from=apple2
+\begin{slang}[unbreakable]{Cut everything}
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float3 normal = normalize(s.normal);
+    float3 sun = normalize(float3(-0.4, 0.8, 0.5));
+    float3 p = s.objectPosition;
+
+    float around = s.uv.x * 6.2832;
+    float streaks = 0.06 * sin(around * 9.0) + 0.04 * sin(around * 23.0 + 1.0);
+    float3 paint = lerp(float3(0.75, 0.75, 0.12), s.albedo, step(0.13 + streaks, length(p.xz) - p.y * 0.05));
+    if (p.y > 0.0 && length(p.xz) < 0.02)
+        paint = float3(0.18, 0.08, 0.03);                           // the stem
+
+    float lit = smoothstep(_Edge - _Softness, _Edge + _Softness, dot(normal, sun));
+    float3 color = paint * lerp(_ShadeTint, float3(1.0, 1.0, 1.0), lit);
+
+    float highlight = pow(saturate(dot(normal, normalize(sun + s.view))), 60.0);
+    color = lerp(color, float3(1.0, 1.0, 0.95), smoothstep(0.45, 0.5, highlight) * 0.85);
+
+    float rim = (1.0 - saturate(dot(normal, s.view))) * (dot(normal, sun) * 0.5 + 0.5);
+    color += float3(0.35, 0.22, 0.12) * smoothstep(0.5, 0.52, rim);
+    return float4(color, 1.0);
+}
+\end{slang}
+
+\step{The outline}
+Here is a trick that is as old as 3D cartoons, the \term{inverted hull}. Draw the object a second time, a little larger and in black. That black shell would hide the apple, so remove its \emph{front}. What remains is its inside at the back, and it only peeks out around the edge.
+
+Set \ui{Instances} to 2. Both stand in the same place, and \code{id} tells them apart: number 1 is the shell. The word \code{discard} throws a pixel away as if it had never been drawn.
+
+%! apple4 from=apple3 inst=2
+\begin{slang}{The inverted hull}
+// ---- Params ----
+float _Outline; // @param 0.012 range(0, 0.05)
+// ---- Functions ----
+ShadyInstance ComputeInstance(ShadyCompute c, ShadyInstance previous)
+{
+    ShadyInstance result = previous;
+    result.positionScale = float4(0.0, 0.0, 0.0, 1.0);
+    result.colorExtrude = float4(1.0, 1.0, 1.0, c.id == 1u ? _Outline : 0.0);
+    return result;
+}
+
+float3 AppleAt(float3 position)
+{
+    float3 p = position * 2.0;
+    float side = length(p.xz);
+    float pinch = exp(-side * side * 7.0);
+    p.xz *= 1.0 + 0.13 * p.y;
+    p.y -= (p.y > 0.0 ? 0.55 : -0.28) * pinch;
+    p.y *= 0.92;
+    return p * 0.5;
+}
+
+float3 DisplaceVertex(ShadyVertex v, float time)
+{
+    return AppleAt(v.position) + v.normal * v.extrude;
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float3 normal = normalize(s.normal);
+    if (s.id == 1u)
+    {
+        if (dot(normal, s.view) > 0.0)
+            discard;  // only the inside of the shell
+        return float4(0.04, 0.01, 0.03, 1.0);
+    }
+    float3 sun = normalize(float3(-0.4, 0.8, 0.5));
+    float3 p = s.objectPosition;
+
+    float around = s.uv.x * 6.2832;
+    float streaks = 0.06 * sin(around * 9.0) + 0.04 * sin(around * 23.0 + 1.0);
+    float3 paint = lerp(float3(0.75, 0.75, 0.12), s.albedo, step(0.13 + streaks, length(p.xz) - p.y * 0.05));
+    if (p.y > 0.0 && length(p.xz) < 0.02)
+        paint = float3(0.18, 0.08, 0.03);
+
+    float lit = smoothstep(_Edge - _Softness, _Edge + _Softness, dot(normal, sun));
+    float3 color = paint * lerp(_ShadeTint, float3(1.0, 1.0, 1.0), lit);
+    float highlight = pow(saturate(dot(normal, normalize(sun + s.view))), 60.0);
+    color = lerp(color, float3(1.0, 1.0, 0.95), smoothstep(0.45, 0.5, highlight) * 0.85);
+    float rim = (1.0 - saturate(dot(normal, s.view))) * (dot(normal, sun) * 0.5 + 0.5);
+    color += float3(0.35, 0.22, 0.12) * smoothstep(0.5, 0.52, rim);
+    return float4(color, 1.0);
+}
+\end{slang}
+\shots[0.235]{apple1,apple2,apple3,apple4}{Shape, two tones, details, and the ink outline.}
+
+\begin{note}[Three ways to draw outlines]
+The \textbf{rim} test, \code{dot(normal, view) < 0.3}, is the simplest, but the line gets very wide on flat parts. The \textbf{inverted hull} has an even width, but it needs a second copy and a smooth, closed mesh. The third way looks for jumps of depth in the finished image. It works for a whole scene at once (\cref{ch25}).
+\end{note}
+
+\section{Warm and cool}
+
+Technical illustrations must show every detail, even in the shade. In 1998, Amy and Bruce Gooch proposed to let the \emph{temperature} of the color change with the light, from cool blue to warm yellow, and to leave the brightness in the middle range.
+
+%! gooch from=ch12/twist time=1.2
+\begin{slang}[unbreakable]{Gooch shading}
+// ---- Params ----
+float3 _Cool; // @param 0.05, 0.12, 0.6 color
+float3 _Warm; // @param 0.75, 0.6, 0.2 color
+// ---- Functions ----
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float3 normal = normalize(s.normal);
+    float3 sun = normalize(float3(-0.7, 0.7, 0.2));
+    float warmth = dot(normal, sun) * 0.5 + 0.5;  // the whole range, not only the lit half
+    float3 color = lerp(_Cool + s.albedo * 0.08, _Warm + s.albedo * 0.35, warmth);
+    float highlight = pow(saturate(dot(normal, normalize(sun + s.view))), 40.0);
+    color = lerp(color, float3(1.0, 1.0, 1.0), highlight * 0.8);
+    float edge = saturate(dot(normal, s.view));
+    color *= smoothstep(0.1, 0.25, edge);
+    return float4(color, 1.0);
+}
+\end{slang}
+
+\section{Dots and strokes}
+
+A newspaper can only print black or nothing. To make gray it prints dots of different sizes. An artist with a pen draws lines, and crosses them where it gets darker.
+
+\begin{maths}{how large must a dot be?}
+In a cell with side 1, a disc with radius $r$ covers the area $\pi r^2$. For a darkness $d$ we need $\pi r^2=d$, so $r=\sqrt{d/\pi}$. This works up to $r=0.5$, where the discs touch. Beyond that, one draws white holes in black instead.
+\end{maths}
+
+\tutorial{Ink on a ball}{a halftone print and a pen drawing.}
+
+\step{Halftone}
+The UV coordinates divide the ball into cells. Around the ball there are twice as many as from top to bottom.
+
+%! halftone from=ball color=[1,1,1,1] clear=[0.85,0.8,0.68]
+\begin{slang}[unbreakable]{Halftone dots}
+// ---- Params ----
+float _Dots; // @param 36.0 range(8, 80)
+// ---- Functions ----
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float light = 0.1 + 0.9 * saturate(dot(normalize(s.normal), normalize(float3(-0.4, 0.7, 0.6))));
+    float darkness = 1.0 - light;
+    float2 p = s.uv * float2(2.0, 1.0) * _Dots;
+    p.x += 0.5 * floor(p.y);                                          // shift every other row
+    float2 q = frac(p) - 0.5;
+    q.x *= max(sin(s.uv.y * 3.1416), 0.05);  // cells get narrow at the poles
+    float d = length(q) - sqrt(darkness / 3.1416) * 1.1;
+    float ink = 1.0 - smoothstep(-0.05, 0.05, d);
+    return float4(lerp(float3(0.95, 0.9, 0.75), float3(0.75, 0.05, 0.12), ink), 1.0);
+}
+\end{slang}
+
+\step{Hatching}
+One set of lines appears first, then a second across it, then a third. The width of the lines grows with the darkness, and a little noise makes the hand shake.
+
+%! hatch from=ch10/carved mesh=Sphere cam=0.7,0.4,1.5 color=[1,1,1,1] clear=[0.85,0.8,0.68]
+\begin{slang}{Pen and ink}
+// ---- Params ----
+float _Strokes; // @param 70.0 range(20, 200)
+// ---- Functions ----
+float StrokeAt(float across, float darkness, float start)
+{
+    float width = saturate((darkness - start) * 1.3) * 0.75;           // 0 = no line yet
+    float d = abs(frac(across) * 2.0 - 1.0);
+    return smoothstep(width + 0.12, width - 0.12, d) * step(0.001, width);
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float3 normal = normalize(s.normal);
+    float light = saturate(dot(normal, normalize(float3(-0.4, 0.7, 0.6))) * 0.85 + 0.15);
+    float darkness = 1.0 - light;
+    float3 p = s.objectPosition;
+    float shake = NoiseAt3(p * 4.0) * 1.2 + NoiseAt3(p * 25.0) * 0.2;
+    float ink = StrokeAt((p.x + p.y) * _Strokes * 0.7 + shake, darkness, 0.1);
+    ink = max(ink, StrokeAt((p.y - p.x) * _Strokes * 0.7 + shake, darkness, 0.4));
+    ink = max(ink, StrokeAt(p.y * _Strokes + shake, darkness, 0.65));
+    float edge = saturate(dot(normal, s.view)) + (NoiseAt3(p * 9.0) - 0.5) * 0.12;
+    ink = max(ink, 1.0 - smoothstep(0.15, 0.22, edge));
+    return float4(lerp(float3(0.93, 0.88, 0.75), float3(0.05, 0.05, 0.12), ink), 1.0);
+}
+\end{slang}
+
+\step{Another look for light}
+Now you can combine. Any pattern that takes a darkness can replace the smooth light: stippling with noise, woodcut lines, even letters.
+
+\section{Matcaps: light from a picture}
+
+Paint a ball. Then let every other object take its color from the point of the painted ball that has the same normal. This is a \term{matcap}, a material capture. It needs one texture and no lights at all, and sculpting programs use it for that reason.
+
+\begin{maths}{the normal, as the camera sees it}
+We need the normal in view space, as in \cref{ch13}. From the viewing direction $\hatv v$ we build $\text{right}=\operatorname{normalize}((0,1,0)\times\hatv v)$ and $\text{up}=\hatv v\times\text{right}$. Two dot products give $x$ and $y$ on the painted ball, from $-1$ to $1$. The usual $\cdot\,0.5+0.5$ makes texture coordinates.
+\end{maths}
+
+%! matcap from=ch12/slime time=2 tex._MainTex=matcap.png color=[1,1,1,1]
+\begin{slang}[unbreakable]{Matcap}
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float3 normal = normalize(s.normal);
+    float3 right = normalize(cross(float3(0.0, 1.0, 0.0), s.view));
+    float3 up = cross(s.view, right);
+    float2 q = float2(dot(normal, right), -dot(normal, up)) * 0.49 + 0.5;
+    return float4(SampleMain(q).rgb, 1.0);
+}
+\end{slang}
+
+\begin{pitfall}[Do not use the texture twice]
+\code{s.albedo} already contains \code{_MainTex}, read at \code{s.uv}. If you sample the texture yourself, as here, do not multiply by \code{s.albedo} as well.
+\end{pitfall}
+
+\section{Low poly}
+
+Sometimes smooth is the wrong look. For facets we need \emph{one} normal for each triangle. The screen-space derivatives of the position give two arrows that lie in the triangle. Their cross product is its true normal.
+
+%! lowpoly from=ch12/slime sub=0 time=2.5 cam=0.7,0.35,2.1
+\begin{slang}[unbreakable]{Facets and a palette}
+float3 FacetNormal(ShadySurface s)
+{
+    float3 n = normalize(cross(ddx(s.position), ddy(s.position)));
+    return dot(n, s.view) < 0.0 ? -n : n;                              // towards us
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float3 normal = FacetNormal(s);
+    float light = dot(normal, normalize(float3(-0.4, 0.8, 0.5))) * 0.5 + 0.5;
+    float3 color = lerp(float3(0.1, 0.05, 0.3), float3(0.8, 0.15, 0.35), smoothstep(0.1, 0.55, light));
+    color = lerp(color, float3(1.0, 0.75, 0.35), smoothstep(0.55, 1.0, light));
+    return float4(color, 1.0);
+}
+\end{slang}
+\shots[0.3]{gooch,halftone,hatch}{Warm and cool, printed dots, pen and ink.}
+\shots[0.3]{matcap,lowpoly}{A matcap, and facets.}
+
+\begin{recap}
+  \item Stylized shading is ordinary shading whose result goes through an unusual function.
+  \item Cut with \code{smoothstep}, not \code{step}, and give shadows their own color.
+  \item Outlines: rim, inverted hull, or from the depth of the image.
+  \item A matcap looks up the light in a picture of a ball, by the normal in view space.
+  \item \code{cross(ddx(position), ddy(position))} is the normal of the triangle.
+\end{recap}
+
+\begin{exercises}
+  \item Give the apple three tones with two different edges, and a slider that moves both.
+  \item Replace the two tones by a cosine palette along the light (\cref{ch08}).
+  \item Turn the apple into a pumpkin: ten ridges around the axis.
+  \item Print the halftone in two colors: a second screen of blue dots, rotated, that answers to another light.
+  \item Draw your own matcap in a paint program, or with the fake ball of \cref{ch10}, and use it.
+  \item Make a chalk drawing: light strokes on a dark board, where bright parts get \emph{more} strokes.
+\end{exercises}

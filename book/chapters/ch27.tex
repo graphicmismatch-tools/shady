@@ -1,0 +1,320 @@
+\bookchapter{ch27}{Clouds, smoke and three-dimensional fractals}
+
+Clouds have no surface. Light wanders into them, is absorbed and scattered, and comes out again somewhere else. To draw them we do not look for a hit: we walk \emph{through} the volume and collect light on the way. In the second half we return to the ray marcher, and visit fractals from the inside.
+
+\section{Walking through fog}
+
+\begin{maths}{Beer and Lambert}
+Along a short piece $\Delta t$ of the way, a cloud with the density $\rho$ removes a fraction of the light that is proportional to both: $\Delta T=-\sigma\,\rho\,T\,\Delta t$. What remains after many pieces is a product, and in the limit an exponential function:
+\[ T=e^{-\sigma\int\rho\,dt}\approx\prod_i e^{-\sigma\,\rho_i\,\Delta t}. \]
+$T$ is called the \term{transmittance}: 1 is clear, 0 is opaque. The light that a piece sends to us must still pass everything in front of it, so it counts with the $T$ that is left at that point:
+\[ \text{color}=\sum_i T_i\,\bigl(1-e^{-\sigma\rho_i\Delta t}\bigr)\,\text{light}_i. \]
+\end{maths}
+
+\tutorial{A cloud}{a volume of noise with self-shadowing.}
+
+\step{A foggy ball}
+The density is 1 in the center of a ball and falls to 0 at the edge. We take 48 equal steps through it, and multiply $T$ at each. It looks like a soft ball of cotton, but flat.
+
+%! cloud1 from=ch26/march2 drop=WorldDistance,March,NormalAt time=0
+\begin{slang}[unbreakable]{A ball of fog}
+float DensityAt(float3 p, float time)
+{
+    return saturate(1.0 - length(p)) * 2.0;
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float3 eye = float3(0.0, 0.3, 4.6);
+    float3 ray = RayAt(Centered(s.uv), eye, float3(0.0, 0.0, 0.0));
+    float left = 1.0;                                                     // the transmittance T
+    float dt = 3.4 / 48.0;
+    for (int i = 0; i < 48; i++)
+    {
+        float3 p = eye + ray * (2.9 + (float(i) + 0.5) * dt);
+        left *= exp(-DensityAt(p, time) * dt * 3.0);
+    }
+    return float4(lerp(float3(1.0, 1.0, 1.0), SkyAt(ray), left), 1.0);
+}
+\end{slang}
+
+\step{Shape}
+Subtract layered noise from the ball, and the edge frays. Flatten the bottom, since clouds form at a certain height. Let the noise drift.
+
+\step{Light inside}
+How much sun arrives at a point in the cloud? March again, a few steps towards the sun, and add up the density. Then $e^{-\text{sum}}$ is the light that gets through. The side towards the sun is bright, the bottom gray. This is the double loop which makes volumes expensive.
+
+\step{Silver lining}
+Droplets scatter light mostly forwards. So a cloud in front of the sun has bright edges. The \term{phase function} describes how much light goes in which direction, depending on the cosine between view and sun.
+
+%! cloud2 from=cloud1 time=1
+\begin{slang}{A cloud with light}
+// ---- Params ----
+float _Thickness; // @param 9.0 range(1, 30)
+// ---- Functions ----
+float HashOf3(float3 p)
+{
+    float3 q = frac(p * float3(0.3183, 0.3679, 0.4142) + float3(0.11, 0.37, 0.71)) * 17.0;
+    return frac(q.x * q.y * q.z * (q.x + q.y + q.z));
+}
+
+float NoiseAt3(float3 p)
+{
+    float3 cell = floor(p);
+    float3 f = p - cell;
+    f = f * f * (3.0 - 2.0 * f);
+    float2 o = float2(0.0, 1.0);
+    float front = lerp(lerp(HashOf3(cell), HashOf3(cell + o.yxx), f.x), lerp(HashOf3(cell + o.xyx), HashOf3(cell + o.yyx), f.x), f.y);
+    float back = lerp(lerp(HashOf3(cell + o.xxy), HashOf3(cell + o.yxy), f.x), lerp(HashOf3(cell + o.xyy), HashOf3(cell + o.yyy), f.x), f.y);
+    return lerp(front, back, f.z);
+}
+
+float DensityAt(float3 p, float time)
+{
+    float3 q = p * float3(0.72, 1.25, 0.9);
+    q.y += 0.25 * smoothstep(0.1, -0.6, p.y);  // flat at the bottom
+    float shape = 0.95 - length(q);
+    shape = max(shape, 0.62 - length(p - float3(0.75, -0.18, 0.2)));  // two smaller heaps
+    shape = max(shape, 0.55 - length(p - float3(-0.85, -0.2, 0.1)));
+    if (shape < -0.35)
+        return 0.0;  // do not waste time on empty air
+    float3 r = p * 2.6 + float3(time * 0.15, 0.0, 0.0);
+    float noise_ = 0.0;
+    float a = 0.5;
+    for (int i = 0; i < 5; i++)
+    {
+        noise_ += a * NoiseAt3(r);
+        r = float3(r.x * 1.6 - r.y * 1.2, r.x * 1.2 + r.y * 1.6, r.z * 2.1) + 1.7;
+        a *= 0.5;
+    }
+    return saturate((shape + (noise_ - 0.55) * 1.5) * 3.0) * smoothstep(-0.62, -0.4, p.y);
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float3 eye = float3(0.0, -0.1, 4.6);
+    float3 ray = RayAt(Centered(s.uv), eye, float3(0.0, 0.0, 0.0));
+    float3 sun = normalize(float3(-0.6, 0.65, 0.1));
+    float3 sky = SkyAt(ray) * 0.75;
+    float cosine = dot(ray, sun);
+    float phase = 0.75 + 0.5 * pow(saturate(cosine), 3.0) + 0.25 * cosine * cosine;
+
+    float left = 1.0;
+    float3 color = float3(0.0, 0.0, 0.0);
+    float dt = 3.4 / 64.0;
+    // hides the steps
+    float start = frac(sin(dot(s.uv, float2(12.9898, 78.233))) * 43758.5453);
+    for (int i = 0; i < 64; i++)
+    {
+        float3 p = eye + ray * (2.9 + (float(i) + start) * dt);
+        float density = DensityAt(p, time);
+        if (density > 0.01)
+        {
+            float above = 0.0;
+            for (int j = 1; j <= 6; j++)
+                above += DensityAt(p + sun * 0.09 * float(j), time) * 0.09;
+            float direct = exp(-above * _Thickness * 0.55) + 0.25 * exp(-above * _Thickness * 0.12);
+            float3 light = float3(1.25, 1.12, 0.95) * direct * phase + float3(0.3, 0.38, 0.5) * (0.55 + 0.35 * p.y);
+            float piece = exp(-density * _Thickness * dt);
+            color += light * left * (1.0 - piece);
+            left *= piece;
+            if (left < 0.01)
+                break;
+        }
+    }
+    return float4(color + sky * left, 1.0);
+}
+\end{slang}
+
+The second term in \code{direct} stands for light that was scattered several times. It reaches deeper than the straight light. Without it, clouds look like soot.
+
+\tutorial{A nebula}{a volume that glows by itself.}
+
+In space there is no sun to light the gas. It glows on its own, in colors that depend on the elements. So we need no second loop: each step just adds its own color. Dark dust absorbs.
+
+%! nebula from=cloud2 time=0 drop=_Thickness
+\begin{slang}{A nebula}
+float LayeredNoise3(float3 p)
+{
+    float sum = 0.0;
+    float a = 0.5;
+    for (int i = 0; i < 5; i++)
+    {
+        sum += a * NoiseAt3(p);
+        p = float3(p.x * 1.6 - p.y * 1.2, p.x * 1.2 + p.y * 1.6, p.z * 2.1) + 1.7;
+        a *= 0.5;
+    }
+    return sum;
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float a = time * 0.1;
+    float3 eye = float3(sin(a) * 4.2, 0.5, cos(a) * 4.2);
+    float3 ray = RayAt(Centered(s.uv), eye, float3(0.0, 0.0, 0.0));
+    float2 star = Centered(s.uv) * 45.0;
+    float2 cell = floor(star);
+    float bright = HashOf3(float3(cell, 3.0));
+    float2 place = 0.2 + 0.6 * float2(HashOf3(float3(cell, 5.0)), HashOf3(float3(cell, 9.0)));
+    float3 stars = float3(1.0, 0.9, 0.8) * exp(-length(frac(star) - place) * 16.0) * step(0.95, bright) * 2.5;
+
+    float left = 1.0;
+    float3 color = float3(0.0, 0.0, 0.0);
+    float start = frac(sin(dot(s.uv, float2(12.9898, 78.233))) * 43758.5453);
+    for (int i = 0; i < 60; i++)
+    {
+        float3 p = eye + ray * (2.6 + (float(i) + start) * 0.055);
+        float r = length(p);
+        float bend = LayeredNoise3(p * 1.4 + 2.0);
+        float gas = LayeredNoise3(p * 2.2 + bend * 2.5) - 0.32 - r * 0.17;
+        float density = saturate(gas * 3.2);
+        float dust = saturate((LayeredNoise3(p * 3.0 + 7.0 + bend) - 0.5) * 5.0) * saturate(1.7 - r);
+        float3 glow = lerp(float3(0.1, 0.35, 1.0), float3(1.0, 0.15, 0.35), saturate(bend * 2.4 - 0.7));
+        glow += float3(1.0, 0.75, 0.45) * exp(-r * r * 3.5) * 1.8;  // hot young stars inside
+        color += glow * density * left * 0.11;
+        left *= exp(-(density * 0.6 + dust * 3.0) * 0.055);
+    }
+    return float4(color + stars * left * left, 1.0);
+}
+\end{slang}
+\shots[0.31]{cloud1,cloud2,nebula}{A ball of fog, a cloud, and a nebula.}
+
+\section{Fractals in space}
+
+\tutorial{The Menger sponge}{a cube with infinitely many holes.}
+
+\step{The rule}
+Take a cube. Divide it into $3\times3\times3$ smaller ones. Remove the center of each side and the one in the middle. Repeat with the 20 that are left.
+
+\begin{maths}{a cube without volume}
+In each round, $\frac{20}{27}$ of the volume remains. After $n$ rounds it is $(\frac{20}{27})^n\to0$. The surface, on the other hand, grows without limit. Its \emph{dimension} is $\log20/\log3\approx2.73$: more than a surface, less than a solid (\cref{ch09}).
+\end{maths}
+
+\step{Drill holes}
+Removing seven cubes is the same as drilling three square tunnels, one along each axis. The distance to an endless tunnel is two-dimensional: \code{max(abs(x), abs(y)) - width}. The union of three tunnels is a \code{min}. Repeat the tunnels with \code{floor}, three times as fine in each round, and cut them out of the cube with \code{max(d, -tunnels)}.
+
+%! menger from=ch26/duck drop=EggDistance,BeakAt,EyeAt,SmoothMin time=0
+\begin{slang}{Menger sponge}
+// ---- Params ----
+int _Rounds; // @param 4 range(0, 6)
+// ---- Functions ----
+float SpongeDistance(float3 p)
+{
+    float3 q = abs(p) - 1.0;
+    float d = length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0);
+    float cell = 2.0;  // the size of the cubes in this round
+    for (int i = 0; i < _Rounds; i++)
+    {
+        float3 r = p + 1.0;
+        r = abs(r - cell * (floor(r / cell) + 0.5));  // distance from the middle of the cell
+        float tunnels = min(max(r.x, r.y), min(max(r.y, r.z), max(r.z, r.x))) - cell / 6.0;
+        d = max(d, -tunnels);
+        cell /= 3.0;
+    }
+    return d;
+}
+
+float WorldDistance(float3 p, float time)
+{
+    return min(SpongeDistance((p - float3(0.0, 0.7, 0.0)) / 0.7) * 0.7, p.y);
+}
+
+float3 PaintAt(float3 p, float time)
+{
+    if (p.y < 0.02)
+        return float3(0.45, 0.42, 0.4);
+    float3 q = (p - float3(0.0, 0.7, 0.0)) / 0.7;
+    return lerp(float3(0.85, 0.25, 0.08), float3(0.9, 0.7, 0.35), saturate(length(q) * 0.75 - 0.2));
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float a = 0.6 + time * 0.2;
+    float3 eye = float3(sin(a) * 4.0, 2.3, cos(a) * 4.0);
+    float3 ray = RayAt(Centered(s.uv), eye, float3(0.0, 0.6, 0.0));
+    return float4(LightScene(eye, ray, time), 1.0);
+}
+\end{slang}
+
+\tutorial{The Mandelbulb}{the Mandelbrot set, one dimension higher.}
+
+\step{Powers in space}
+In \cref{ch09}, squaring a complex number doubled its angle and squared its length. In space, a direction has two angles: latitude and longitude. In 2009, Daniel White and Paul Nylander tried what happens if one multiplies \emph{both} by 8 and takes the 8th power of the length. Nobody has a deep reason for the 8. It simply looks best.
+
+\begin{maths}{a distance to a fractal}
+We keep track of how fast the result changes when the start point moves. By the chain rule, the derivative of $r^8+c$ is $dr\to8r^7\,dr+1$. From $r$ and $dr$ one gets an estimate of the distance: $d\approx\frac12\,\frac{r\ln r}{dr}$. This is the same method as for the glow of the Mandelbrot set.
+\end{maths}
+
+\step{Color}
+During the iteration, remember how close the point came to the center. This \term{orbit trap} makes a color that follows the structure.
+
+%! bulb from=menger drop=SpongeDistance,_Rounds time=0
+\begin{slang}{Mandelbulb}
+// ---- Params ----
+float _Power; // @param 8.0 range(2, 12)
+// ---- Functions ----
+float AngleOf(float2 p)
+{
+    float angle = acos(clamp(p.x / max(length(p), 0.000001), -1.0, 1.0));
+    return p.y < 0.0 ? -angle : angle;
+}
+
+float2 BulbAt(float3 c)  // distance, and the orbit trap
+{
+    float3 z = c;
+    float change = 1.0;
+    float r = length(z);
+    float trap = 10.0;
+    for (int i = 0; i < 8; i++)
+    {
+        if (r > 2.0)
+            break;
+        float latitude = acos(clamp(z.y / max(r, 0.000001), -1.0, 1.0)) * _Power;
+        float longitude = AngleOf(z.xz) * _Power;
+        change = pow(r, _Power - 1.0) * _Power * change + 1.0;
+        z = pow(r, _Power) * float3(sin(latitude) * cos(longitude), cos(latitude), sin(latitude) * sin(longitude)) + c;
+        r = length(z);
+        trap = min(trap, r);
+    }
+    return float2(0.5 * log(max(r, 0.000001)) * r / change, trap);
+}
+
+float WorldDistance(float3 p, float time)
+{
+    return BulbAt(p).x * 0.8;
+}
+
+float3 PaintAt(float3 p, float time)
+{
+    float trap = BulbAt(p).y;
+    return 0.5 + 0.45 * cos(trap * 6.0 + float3(3.6, 4.4, 5.4));
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float a = 0.6 + time * 0.15;
+    float3 eye = float3(sin(a) * 2.9, 2.6, cos(a) * 2.9);
+    float3 ray = RayAt(Centered(s.uv), eye, float3(0.0, 0.0, 0.0));
+    if (dot(cross(eye, ray), cross(eye, ray)) > 1.6)  // the ray misses it by far
+        return float4(SkyAt(ray) * 0.25, 1.0);
+    float3 color = LightScene(eye, ray, time);
+    return float4(March(eye, ray, time) > 40.0 ? SkyAt(ray) * 0.25 : color, 1.0);
+}
+\end{slang}
+\shots[0.36]{menger,bulb}{The Menger sponge after four rounds, and the Mandelbulb.}
+
+\begin{recap}
+  \item Volumes: walk with equal steps, multiply the transmittance, add light weighted by what is left.
+  \item A second march towards the sun gives self-shadowing.
+  \item A random start for each pixel hides the steps.
+  \item Fractals in space need a safe estimate of the distance, from the derivative.
+\end{recap}
+
+\begin{exercises}
+  \item Colour the cloud for a sunset, and then for a thunderstorm with lightning inside.
+  \item Make smoke that rises from the ground and gets thinner.
+  \item Let the camera fly through the Menger sponge without hitting anything.
+  \item Animate \code{_Power} of the Mandelbulb from 2 to 10.
+  \item Combine: a cloud layer above the infinite temple's roof. What does the ray have to do first?
+  \item The cloud costs $64\times7$ evaluations of the density. Reduce this to a half without a visible difference.
+\end{exercises}

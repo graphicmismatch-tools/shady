@@ -1,0 +1,203 @@
+\bookchapter{ch01}{Your first shader}
+
+Every picture on your screen is a grid of tiny colored squares called \term{pixels}. A \term{shader} is a small program that decides what color a pixel gets. That is the whole idea. Everything in this book, from a red square to an ocean at sunset, is an answer to one question that a shader asks millions of times per second:
+
+\begin{quote}\itshape\large ``I am this pixel. What color am I?''\end{quote}
+
+In this chapter you install the tools, write your first shader, break it on purpose, and find out why shaders are written the way they are.
+
+\section{Why shaders are special}
+
+A normal program is a list of instructions carried out one after another by the main processor, the \term{CPU}. A CPU is like one very quick, very clever cook who makes a banquet dish by dish.
+
+A screen with $1920\times1080$ pixels has $2\,073\,600$ of them. Redrawing it 60 times per second means deciding more than 124 million colors every second. One clever cook cannot keep up. So computers have a second processor, the \term{GPU} (graphics processing unit), which is more like a stadium full of cooks who each know one simple recipe. All of them cook at the same time.
+
+The recipe is your shader. You write it once, for \emph{one} pixel, and the GPU runs it for \emph{all} pixels at once.
+
+\begin{diagram}{The CPU does a few things quickly, one after the other. The GPU does the same small thing for thousands of pixels at the same time.}
+\begin{tikzpicture}[font=\small\sffamily]
+  \node at (1.4,2.6) {CPU};
+  \foreach \i in {0,...,3} \draw[fill=warm!25,draw=ink!50] (0.4,1.9-\i*0.5) rectangle +(2,0.4);
+  \draw[->,thick] (0.05,2.3) -- (0.05,0.3) node[midway,left]{time};
+  \begin{scope}[xshift=5cm]
+    \node at (2.4,2.6) {GPU};
+    \foreach \x in {0,...,11} \foreach \y in {0,...,4} \draw[fill=accent!25,draw=ink!40] (\x*0.4,0.4+\y*0.4) rectangle +(0.33,0.33);
+    \node[ink!70] at (2.4,0) {every square is the same program with a different pixel};
+  \end{scope}
+\end{tikzpicture}
+\end{diagram}
+
+This has two consequences that surprise people who already know how to program:
+
+\begin{itemize}
+  \item \textbf{A pixel cannot ask its neighbor anything.} All pixels are being worked out at the same moment, so the neighbor has no answer yet. A pixel knows \emph{where} it is, what \emph{time} it is, and what you told all the pixels in advance. From that it has to work out its color alone.
+  \item \textbf{There is no ``draw a circle here''.} You turn the problem around. Every pixel asks ``am I inside the circle?'' and colors itself accordingly.
+\end{itemize}
+
+That second habit, turning ``draw this'' into ``am I part of this?'', is the main skill you will learn. It is a mathematical way of thinking, and you need nothing beyond high-school math for it. When something goes further than that, such as vectors or derivatives, we build it from the ground up.
+
+\section{The tools}
+
+You write shaders in this book in \term{Slang}, a modern shading language that looks much like C and is nearly identical to HLSL, the language used in Unity, Unreal and DirectX. You see the results in \term{Shady}, a small free program that shows your shader next to its code.
+
+\step{Install Shady}
+Download the package for your system from the \emph{Releases} page of \url{https://github.com/graphicmismatch-tools/shady} and unpack it. It contains everything, including the Slang compiler. Nothing needs the internet afterwards. Start \code{shady} (\code{shady.exe} on Windows).
+
+\step{Look around}
+The window has four parts:
+
+\begin{center}\small
+\begin{tabularx}{\linewidth}{lX}
+\toprule
+\textbf{Editor}, left & The code of the shader. The tabs above it are the shaders of the project.\\
+\textbf{Viewport}, middle & The result. Drag to look around, scroll to move closer.\\
+\textbf{Controls}, right & The mesh, the camera, and the values that the shader can read.\\
+\textbf{Log}, bottom & What the compiler says. Errors appear here with their line number.\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\step{Learn three keys}
+\begin{center}\small
+\begin{tabular}{ll}
+\toprule
+\key{Ctrl+R} & Compile what is in the editor and show it. You will press this a lot.\\
+\key{Ctrl+S} & Save the project.\\
+\key{Ctrl+P} & Create a project, or open a recent one.\\
+\bottomrule
+\end{tabular}
+\end{center}
+On a Mac, use Cmd in place of Ctrl.
+
+\begin{note}[The projects that come with this book]
+Next to this book is a folder \code{projects} with one project per chapter, for example \code{projects/ch04/ch04.shady}. Every step of every tutorial is in there as a tab. All pictures in this book were made by those files. Type the code yourself, since that is how you learn it, and compare with the finished tab when something looks different.
+\end{note}
+
+\section{Creating a canvas}
+
+For the first part of the book we want a flat, square sheet that faces us, so that we can treat it as a piece of paper.
+
+\step{Create the project}
+Press \key{Ctrl+P}, type a name such as \code{learning}, choose \ui{Canvas} under \ui{Start from}, and press \ui{Create}.
+
+You now see a white square. If your version of Shady has no \ui{Canvas} template, open \code{projects/start/start.shady} instead, which contains the same thing.
+
+\step{Find the part that matters}
+The code in the editor is a few hundred lines long. Do not let that worry you. Almost all of it is plumbing that connects your code to the graphics card, and you will never change it. Your code goes between the lines \code{// @portable-begin} and \code{// @portable-end}. Search for the word \code{ShadeFragment} to find this:
+
+%! white from=canvas
+\begin{slang}[unbreakable]{The fragment function, as you find it}
+// Fragment stage: colors are linear.
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    return float4(s.albedo, 1.0);
+}
+\end{slang}
+
+This is the recipe for one pixel. Programmers say \term{fragment} for ``a pixel that is being worked on'', so this is the \emph{fragment function}. Let us read it word by word.
+
+\begin{itemize}
+  \item \code{float4} is what the function gives back: four numbers in one. They are the amounts of red, green and blue light, and a fourth number called alpha that says how solid the pixel is.
+  \item \code{ShadeFragment} is the name. Shady looks for exactly this name, so do not change it.
+  \item In the parentheses is what the function is told. \code{s} is a bundle of facts about this pixel, such as where it is. \code{time} is the number of seconds since the start.
+  \item Between the braces \code{{ }} are the instructions. There is only one: \code{return} hands back the answer.
+\end{itemize}
+
+\tutorial{Your first color}{a red square, then an orange one, then one that breathes.}
+
+\step{Make it red}
+Replace the function with this one and press \key{Ctrl+R}:
+
+%! red from=white
+\begin{slang}[unbreakable]{A red square}
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    return float4(1.0, 0.0, 0.0, 1.0);
+}
+\end{slang}
+
+\shot[0.3]{red}{Your first shader. Every pixel gives the same answer: red.}
+
+The four numbers are red, green, blue and alpha. Each goes from \code{0.0}, no light, to \code{1.0}, full light. Red is on, green and blue are off.
+
+\step{Mix a color}
+Screens make colors by adding light. Red and green light together look yellow. Red with a little green looks orange. Change one number:
+
+%! orange from=red
+\begin{slang}[unbreakable]{Orange}
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    return float4(1.0, 0.3, 0.0, 1.0);
+}
+\end{slang}
+
+\step{Let it move}
+The function also knows the time. The function \code{sin(time)} swings smoothly between $-1$ and $1$. Colors must not be negative, so we squeeze that range into $0$ to $1$: half of it, plus a half.
+
+%! breathe from=orange time=1.0
+\begin{slang}[unbreakable]{A color that breathes}
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float pulse = 0.5 + 0.5 * sin(time * 2.0);
+    return float4(1.0, 0.3 * pulse, 0.0, 1.0);
+}
+\end{slang}
+
+The line \code{float pulse = ...} makes a \term{variable}: a name for a number, so that you can use it later. The word \code{float} says what kind of thing it is, namely a number with a decimal point.
+
+The square now glides between red and orange. In \cref{ch05} we take a close look at why $0.5+0.5\sin$ works.
+
+\section{Making mistakes on purpose}
+
+You will make mistakes in every shader you ever write. It pays to know what they look like before one annoys you.
+
+\step{Forget a semicolon}
+Remove the \code{;} at the end of the \code{return} line and press \key{Ctrl+R}. The log turns red and shows a line number and a message such as \emph{unexpected ...\ expected ';'}. The picture does not disappear: Shady keeps showing the last version that worked. Put the semicolon back.
+
+\step{Misspell something}
+Change \code{sin} to \code{sinn}. The message is now \emph{undefined identifier}: the compiler met a word that nobody explained to it. This is by far the most common error, and nearly always a typing mistake.
+
+\step{Forget a component}
+Write \code{return float4(1.0, 0.3, 0.0);} with only three numbers. A \code{float4} needs four, and the compiler says so.
+
+\begin{pitfall}[Reading errors]
+Start with the \emph{first} error. One missing brace can cause twenty messages, and nineteen of them disappear when you fix it. The mistake is often at the end of the line \emph{before} the one that is reported.
+\end{pitfall}
+
+\section{The journey of a pixel}
+
+Where does the fragment function sit in the larger picture? Shady, like every game engine, draws a frame in stages. Each one has its own function in the code.
+
+\begin{diagram}{The stages of a frame. The blue ones are functions that you write.}
+\begin{tikzpicture}[node distance=0.5cm]
+  \node[block] (c) {Compute\\\scriptsize \texttt{ComputeInstance}};
+  \node[block,right=of c] (v) {Vertex\\\scriptsize \texttt{DisplaceVertex}};
+  \node[block,right=of v,fill=ink!8] (r) {Rasterizer\\\scriptsize fixed hardware};
+  \node[block,right=of r] (f) {Fragment\\\scriptsize \texttt{ShadeFragment}};
+  \node[block,right=of f] (p) {Post\\\scriptsize \texttt{PostProcess}};
+  \foreach \a/\b in {c/v,v/r,r/f,f/p} \draw[->,thick] (\a)--(\b);
+  \node[below=0.25cm of c,text width=2.4cm,align=center,font=\scriptsize] {Where is each object?};
+  \node[below=0.25cm of v,text width=2.4cm,align=center,font=\scriptsize] {Where is each corner?};
+  \node[below=0.25cm of r,text width=2.4cm,align=center,font=\scriptsize] {Which pixels does each triangle cover?};
+  \node[below=0.25cm of f,text width=2.4cm,align=center,font=\scriptsize] {What color is each pixel?};
+  \node[below=0.25cm of p,text width=2.4cm,align=center,font=\scriptsize] {Change the finished image};
+\end{tikzpicture}
+\end{diagram}
+
+Objects are made of triangles. The \term{vertex stage} runs once for every corner of every triangle and places it. The \term{rasterizer}, a fixed part of the chip, finds the pixels that each triangle covers. The \term{fragment stage} runs once for every one of those pixels. In front of all that, the \term{compute stage} can place thousands of copies of an object, and after it, \term{post-processing} can change the whole picture.
+
+Our canvas is just two triangles that form a square. We start with the fragment stage, because it shows results at once, and stay there for nine chapters. The others get their turn from \cref{ch12} onwards.
+
+\begin{recap}
+  \item A shader is a program that runs for every pixel at the same time and answers ``what color am I?''
+  \item Pixels cannot talk to each other. They know their position, the time, and what you give them.
+  \item \code{ShadeFragment} returns a \code{float4}: red, green, blue and alpha, each from 0 to 1.
+  \item \key{Ctrl+R} compiles. Read the first error first.
+\end{recap}
+
+\begin{exercises}
+  \item Make a square that is dark blue. Then make one that is white, and one that is middle gray.
+  \item What color do you get from full green and full blue? Guess first, then try.
+  \item Make the square fade between black and white, once every two seconds or so.
+  \item Let red pulse with \code{sin(time)} and blue with \code{sin(time + 3.14)}. Describe what happens, and try to explain it.
+\end{exercises}

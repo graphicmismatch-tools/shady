@@ -1,0 +1,210 @@
+{
+ "shady": 2,
+ "active": 0,
+ "shaders": [
+  {
+   "shader": "land1.slang",
+   "mesh": "Plane",
+   "subdivision": 4,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0.6,
+    0.3,
+    3.4
+   ],
+   "clearColor": [
+    0.55,
+    0.68,
+    0.8
+   ],
+   "scale": 9,
+   "baseColor": [
+    0.6,
+    0.55,
+    0.5,
+    1
+   ]
+  },
+  {
+   "shader": "land2.slang",
+   "mesh": "Plane",
+   "subdivision": 4,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0.6,
+    0.3,
+    3.4
+   ],
+   "clearColor": [
+    0.55,
+    0.68,
+    0.8
+   ],
+   "scale": 9,
+   "baseColor": [
+    0.6,
+    0.55,
+    0.5,
+    1
+   ]
+  },
+  {
+   "shader": "land3.slang",
+   "mesh": "Plane",
+   "subdivision": 4,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0.6,
+    0.3,
+    3.4
+   ],
+   "clearColor": [
+    0.55,
+    0.68,
+    0.8
+   ],
+   "scale": 9,
+   "baseColor": [
+    0.6,
+    0.55,
+    0.5,
+    1
+   ]
+  },
+  {
+   "shader": "map.slang",
+   "mesh": "Quad",
+   "subdivision": 0,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0,
+    0,
+    1.18
+   ],
+   "clearColor": [
+    0.55,
+    0.68,
+    0.8
+   ],
+   "scale": 1,
+   "baseColor": [
+    0.6,
+    0.55,
+    0.5,
+    1
+   ]
+  },
+  {
+   "shader": "planet1.slang",
+   "mesh": "Sphere",
+   "subdivision": 3,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0.7,
+    0.25,
+    1.5
+   ],
+   "clearColor": [
+    0.004,
+    0.005,
+    0.012
+   ],
+   "time": 0,
+   "baseColor": [
+    1,
+    1,
+    1,
+    1
+   ]
+  },
+  {
+   "shader": "planet2.slang",
+   "mesh": "Sphere",
+   "subdivision": 3,
+   "instances": 2,
+   "sendInstances": true,
+   "extrudeAmount": 0,
+   "camera": [
+    0.7,
+    0.25,
+    1.5
+   ],
+   "clearColor": [
+    0.004,
+    0.005,
+    0.012
+   ],
+   "time": 0,
+   "baseColor": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "blend": "Alpha",
+   "cull": "Back"
+  },
+  {
+   "shader": "giant.slang",
+   "mesh": "Sphere",
+   "subdivision": 3,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0.7,
+    0.15,
+    1.5
+   ],
+   "clearColor": [
+    0.004,
+    0.005,
+    0.012
+   ],
+   "time": 0,
+   "baseColor": [
+    1,
+    1,
+    1,
+    1
+   ]
+  },
+  {
+   "shader": "star.slang",
+   "mesh": "Sphere",
+   "subdivision": 3,
+   "instances": 2,
+   "sendInstances": true,
+   "extrudeAmount": 0,
+   "camera": [
+    0.7,
+    0.25,
+    1.5
+   ],
+   "clearColor": [
+    0.004,
+    0.005,
+    0.012
+   ],
+   "time": 2,
+   "baseColor": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "blend": "Additive",
+   "cull": "Back"
+  }
+ ]
+}

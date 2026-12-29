@@ -1,0 +1,269 @@
+\bookchapter{ch09}{Fractals}
+
+A fractal is a shape that shows new detail however far you zoom in. Some of the most famous ones come from a calculation that fits on one line, repeated a few hundred times. This is a perfect job for a GPU, and a good opportunity to meet complex numbers.
+
+\section{Complex numbers are points that you can multiply}
+
+You know how to add two points of the plane: component by component. Can we also \emph{multiply} them in a way that makes sense? We can, if we accept a new number $i$ with the property $i^2=-1$. Write the point $(x,y)$ as $x+iy$ and calculate as usual:
+
+\begin{maths}{multiplying points}
+\[ (a+ib)(c+id)=ac+iad+ibc+i^2bd=(ac-bd)+i(ad+bc). \]
+So the product of the points $(a,b)$ and $(c,d)$ is $(ac-bd,\;ad+bc)$. For a square, where both are $(x,y)$:
+\[ (x,y)^2=(x^2-y^2,\;2xy). \]
+What does this do? Take a point with the distance $r$ from the origin and the angle $a$, that is $(r\cos a,\,r\sin a)$. Its square is $r^2(\cos^2 a-\sin^2 a,\;2\sin a\cos a)=(r^2\cos 2a,\;r^2\sin 2a)$. So squaring a point \textbf{squares its distance and doubles its angle}.
+\end{maths}
+
+If you do not believe in $i$, forget it. All that we need is the rule for multiplying two points, and what it does geometrically.
+
+\section{The Mandelbrot set}
+
+Pick a point $\vv c$. Start with $\vv z=(0,0)$ and repeat this step:
+\[ \vv z\;\leftarrow\;\vv z^2+\vv c. \]
+Two things can happen. Either $\vv z$ stays near the origin forever, or it flies off to infinity. The points $\vv c$ of the first kind form the \term{Mandelbrot set}. That is the whole definition.
+
+\begin{maths}{when is it lost?}
+If $|\vv z|$ is greater than 2 (and at least $|\vv c|$), then squaring gives a distance of $|\vv z|^2>2|\vv z|$, and adding $\vv c$ can take away at most $|\vv c|\le|\vv z|$. So the distance grows in every further step: there is no way back. We can stop as soon as $|\vv z|>2$.
+\end{maths}
+
+\tutorial{Exploring the Mandelbrot set}{a fractal explorer with smooth colors and a zoom.}
+
+\step{Inside or outside}
+
+%! mandel1 from=canvas
+\begin{slang}{The set itself}
+// ---- Params ----
+float2 _Center; // @param -0.6, 0.0
+float _Zoom;    // @param 0.0 range(0, 14)
+// ---- Functions ----
+float2 Centered(float2 uv)
+{
+    return float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+}
+
+// How many steps until z has left, up to 200.
+float EscapeTime(float2 z, float2 c)
+{
+    for (int i = 0; i < 200; i++)
+    {
+        z = float2(z.x * z.x - z.y * z.y, 2.0 * z.x * z.y) + c;
+        if (dot(z, z) > 4.0)
+            return float(i);
+    }
+    return 200.0;
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 c = _Center + Centered(s.uv) * 1.4 * exp2(-_Zoom);
+    float steps = EscapeTime(float2(0.0, 0.0), c);
+    float value = steps < 200.0 ? 1.0 : 0.0;
+    return float4(value, value, value, 1.0);
+}
+\end{slang}
+
+\code{dot(z, z)} is $z_x^2+z_y^2$, the square of the distance. Comparing it with $4=2^2$ saves a square root. \code{exp2(-_Zoom)} is $2^{-\text{zoom}}$, so each step of the slider makes the picture twice as large.
+
+\step{Color by time}
+Points outside escape after different numbers of steps. That number is a natural choice for a color. We use the cosine palette from \cref{sec:palette}.
+
+%! mandel2 from=mandel1
+\begin{slang}[unbreakable]{Bands of color}
+float3 FractalColor(float steps)
+{
+    if (steps >= 200.0)
+        return float3(0.0, 0.0, 0.0);
+    return 0.5 + 0.5 * cos(3.0 + steps * 0.15 + float3(0.0, 0.6, 1.0));
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 c = _Center + Centered(s.uv) * 1.4 * exp2(-_Zoom);
+    return float4(FractalColor(EscapeTime(float2(0.0, 0.0), c)), 1.0);
+}
+\end{slang}
+
+\step{Smooth colors}
+The bands come from counting in whole steps. How far $\vv z$ has flown past the limit tells us how much of the last step was needed.
+
+\begin{maths}{a fraction of a step}
+Far out, $\vv c$ hardly matters, and every step squares the distance: $|\vv z|$ becomes $|\vv z|^2$. In logarithms, $\ln|\vv z|$ \emph{doubles}. Take $\log_2$ of that, and it grows by exactly 1 per step: $\log_2(\ln|\vv z|)$. Subtract it from the number of steps, and the jump between neighboring bands disappears. This works better when we wait until $\vv z$ is really far out, so we raise the limit from 2 to 32.
+\end{maths}
+
+%! mandel3 from=mandel2
+\begin{slang}[unbreakable]{Smooth escape time}
+float EscapeTime(float2 z, float2 c)
+{
+    for (int i = 0; i < 200; i++)
+    {
+        z = float2(z.x * z.x - z.y * z.y, 2.0 * z.x * z.y) + c;
+        if (dot(z, z) > 1024.0)
+            return float(i) - log2(log2(dot(z, z)) * 0.1);
+    }
+    return 200.0;
+}
+\end{slang}
+\shots[0.3]{mandel1,mandel2,mandel3}{The set, its escape times, and smooth colors.}
+
+Inside the logarithm, \code{0.1} is $1/\log_2 1024$, so that the correction starts at 0.
+
+\step{Travel}
+Set \code{_Center} to one of these places and move the zoom slider slowly.
+
+\begin{center}\small
+\begin{tabular}{lll}
+\toprule
+\textbf{Name} & \code{_Center} & \code{_Zoom}\\
+\midrule
+Seahorse valley & $-0.7435,\;0.1314$ & 8\\
+Elephant valley & $0.2925,\;0.0149$ & 7\\
+A small copy & $-1.7549,\;0$ & 5.5\\
+Spiral & $-0.7618,\;0.0838$ & 10\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+%= seahorse from=mandel3 p._Center=-0.7435,0.1314 p._Zoom=8
+%= elephant from=mandel3 p._Center=0.2925,0.0149 p._Zoom=7
+%= minibrot from=mandel3 p._Center=-1.7549,0.0 p._Zoom=5.5
+\shots[0.3]{seahorse,elephant,minibrot}{Seahorse valley, elephant valley, and a tiny copy of the whole set far out on the needle.}
+
+\begin{pitfall}[The end of the world is at $2^{17}$]
+Zoom in further and the picture turns into blocks. A \code{float} has about seven digits. When neighboring pixels differ only in the eighth, they get the same number. Programs for deep zooms do their calculations with more digits, which is much slower.
+\end{pitfall}
+
+\section{Julia sets}
+
+In the Mandelbrot set $\vv c$ is the pixel and $\vv z$ starts at 0. Do it the other way around: keep $\vv c$ the same for the whole picture and start $\vv z$ at the pixel. Each $\vv c$ gives a picture of its own, a \term{Julia set}, named after Gaston Julia, who studied them in 1918 without ever seeing one.
+
+%! julia from=mandel3 time=3 drop=_Center,_Zoom
+\begin{slang}[unbreakable]{A Julia set that changes with time}
+// ---- Params ----
+float _Radius; // @param 0.7885 range(0, 1.2)
+// ---- Functions ----
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float a = time * 0.2;
+    float2 c = _Radius * float2(cos(a), sin(a));
+    float2 z = Centered(s.uv) * 1.5;
+    return float4(FractalColor(EscapeTime(z, c) * 1.5), 1.0);
+}
+\end{slang}
+%= julia_b from=julia time=9
+%= julia_c from=julia time=20
+\shots[0.3]{julia,julia_b,julia_c}{Three Julia sets from a journey around the circle with radius $0.7885$.}
+
+The two families are connected: the Mandelbrot set is a map of all Julia sets. If $\vv c$ is inside it, the Julia set for $\vv c$ is one connected piece. If not, it is dust.
+
+\section{Fractals by folding}
+
+There is another way to make fractals, without complex numbers: fold the paper, scale it up, and repeat. After $n$ folds, one line has become $2^n$ lines. This way of thinking returns with three-dimensional fractals in \cref{ch27}.
+
+\tutorial{Snowflakes and trees}{two fractals from \code{abs}, a rotation and a scale.}
+
+\step{The Koch curve}
+The recipe for the famous Koch snowflake: replace the middle third of a line by two sides of a triangle, and repeat this for every new piece. In terms of folding: scale by 3, mirror left and right, then mirror along a line that leans by 60 degrees, so that the slanted part falls onto the flat one. What is left is a single straight piece, ready for the next round.
+
+%! koch from=canvas
+\begin{slang}{Koch snowflake by folding}
+// ---- Params ----
+int _Folds; // @param 4 range(0, 7)
+// ---- Functions ----
+float2 Centered(float2 uv)
+{
+    return float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+}
+
+// Mirrors p to the side of the line through the origin that the normal n points to.
+float2 FoldAlong(float2 p, float2 n)
+{
+    return p - 2.0 * min(dot(p, n), 0.0) * n;
+}
+
+// For a snowflake whose first triangle has sides of length 1.
+float KochDistance(float2 p, int folds)
+{
+    float2 corner = float2(0.5, 0.2887);
+    p.x = abs(p.x);                                       // left onto right
+    p = FoldAlong(p - corner, float2(-0.5, 0.866));       // the lower side onto the upper one
+    p.x += 1.0;  // that side now goes from (0, 0) to (1, 0)
+    float scale = 1.0;
+    for (int i = 0; i < folds; i++)
+    {
+        p *= 3.0;
+        scale /= 3.0;
+        p.x = abs(p.x - 1.5) - 0.5;                       // right half onto the left half
+        p = FoldAlong(p, float2(0.866, -0.5));            // the slanted part onto the flat one
+    }
+    float2 q = float2(p.x - saturate(p.x), p.y);
+    return length(q) * scale * (p.y > 0.0 ? 1.0 : -1.0);
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float d = KochDistance(Centered(s.uv) * 0.72, _Folds);
+    float3 color = lerp(float3(0.03, 0.12, 0.28), float3(0.85, 0.93, 1.0), 1.0 - smoothstep(-0.002, 0.002, d));
+    color += float3(0.2, 0.5, 0.9) * exp(-max(d, 0.0) * 9.0) * step(0.0, d) * 0.5;
+    return float4(color, 1.0);
+}
+\end{slang}
+
+\step{A tree}
+A branch, and at its end two smaller branches, and at their ends\ldots\ In each round: draw the branch, move the origin to its end, mirror, and turn. Because of the mirror, the one branch that we draw appears on both sides.
+
+%! tree from=canvas time=1
+\begin{slang}{A tree that sways in the wind}
+// ---- Params ----
+float _Angle; // @param 0.5 range(0, 1.5)
+// ---- Functions ----
+float2 Centered(float2 uv)
+{
+    return float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+}
+
+float2 RotateBy(float2 p, float angle)
+{
+    float c = cos(angle);
+    float s = sin(angle);
+    return float2(p.x * c - p.y * s, p.x * s + p.y * c);
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 p = Centered(s.uv) * 1.35 + float2(0.0, 1.2);
+    float3 color = lerp(float3(0.95, 0.75, 0.55), float3(0.45, 0.65, 0.85), smoothstep(1.0, 0.0, s.uv.y));
+    float scale = 1.0;
+    for (int i = 0; i < 11; i++)
+    {
+        float t = float(i) / 10.0;
+        float along = clamp(p.y, 0.0, 0.62);
+        float d = (length(p - float2(0.0, along)) - 0.055 * (1.0 - along * 0.45)) * scale;
+        float3 paint = lerp(float3(0.12, 0.06, 0.03), float3(0.75, 0.12, 0.08), smoothstep(0.55, 0.95, t));
+        color = lerp(color, paint, 1.0 - smoothstep(-0.002, 0.002, d));
+        p.y -= 0.62;                                      // to the end of the branch
+        p.x = abs(p.x);                                   // one branch becomes two
+        p = RotateBy(p, _Angle + 0.04 * sin(time * 1.5 + t * 4.0));
+        p *= 1.32;                                        // the next one is smaller
+        scale /= 1.32;
+    }
+    return float4(color, 1.0);
+}
+\end{slang}
+%= koch0 from=koch p._Folds=0
+%= koch1 from=koch p._Folds=1
+\shots[0.23]{koch0,koch1,koch,tree}{0, 1 and 4 folds of the snowflake, and a tree with 11 generations. The last loop drew 2047 branches by calculating 11.}
+
+\begin{recap}
+  \item Points of the plane can be multiplied: distances multiply, angles add.
+  \item The Mandelbrot set consists of the $\vv c$ for which $\vv z^2+\vv c$ stays small. A Julia set keeps $\vv c$ and varies the start.
+  \item The number of steps until escape gives the color, and a logarithm makes it smooth.
+  \item Fold, turn, scale, repeat: this draws exponentially many shapes at a linear price.
+\end{recap}
+
+\begin{exercises}
+  \item Write a function that multiplies two different points, and use it for $\vv z^3+\vv c$. What symmetry does the picture have?
+  \item Let the Mandelbrot shader zoom in on seahorse valley and back out again, smoothly, forever.
+  \item Show the Julia set for the $\vv c$ at \code{_Center} in the left half of the canvas, and the Mandelbrot set with a mark at \code{_Center} in the right half.
+  \item The ``burning ship'': take \code{abs} of both components of $\vv z$ before squaring. Look around $(-1.76,-0.03)$.
+  \item Give the tree three branches at each fork, or a different angle on each side.
+  \item Draw the Sierpinski triangle by folding. Hint: it consists of three copies of itself at half the size.
+\end{exercises}

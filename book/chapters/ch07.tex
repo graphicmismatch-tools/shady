@@ -1,0 +1,331 @@
+\bookchapter{ch07}{Randomness and noise}
+
+Everything so far is perfect: perfectly round, perfectly repeating. Nature is not. Clouds, marble, rust, water, bark and dust all need irregularity. In this chapter you create it from arithmetic, and learn to shape it.
+
+\section{Random numbers without a die}
+
+A GPU has no dice, and we would not want any. If a brick asked for a new random color in every frame, the wall would flicker. We need a function that gives a result which \emph{looks} arbitrary, but always the same one for the same input. Such a function is called a \term{hash}.
+
+The recipe is to make a mess and keep only the last digits:
+
+%! hash from=canvas
+\begin{slang}[unbreakable]{A hash, seen as television static}
+float2 Centered(float2 uv)
+{
+    return float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+}
+
+// A number from 0 to 1 that looks random, but is always the same for the same p.
+float HashOf(float2 p)
+{
+    return frac(sin(dot(p, float2(127.1, 311.7))) * 43758.5453);
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 cell = floor(s.uv * 64.0);
+    float value = HashOf(cell);
+    return float4(value, value, value, 1.0);
+}
+\end{slang}
+
+\begin{maths}{why it looks random}
+\code{dot(p, float2(127.1, 311.7))} is $127.1\,p_x+311.7\,p_y$. This gives each cell a different number. The sine of it lies between $-1$ and $1$. Multiplied by $43758.5453$, tiny differences in the sine become differences of hundreds. \code{frac} throws away everything in front of the decimal point, and with it every visible connection to the input. The constants have no meaning. They are just numbers that turned out not to show a pattern.
+\end{maths}
+
+\begin{pitfall}[Do not feed it large numbers]
+A \code{float} has seven digits (\cref{ch02}). For cell numbers in the ten thousands, the interesting last digits of the sine are lost, and stripes show up. Also, different graphics cards calculate \code{sin} slightly differently, so never build gameplay on the exact values. Later in this chapter we use a hash without sine.
+\end{pitfall}
+
+To get several random numbers for the same cell, add a different constant for each: \code{HashOf(cell + 17.0)}.
+
+\tutorial{A starry sky}{thousands of stars, each with its own place, size, color and twinkle.}
+
+\step{One star per cell}
+Divide the sky into cells and put a star into each, at a random place. A star near the border of its cell would be cut off, so we keep away from it.
+
+%! stars1 from=hash
+\begin{slang}[unbreakable]{Stars at random places}
+float3 StarLayer(float2 p, float time)
+{
+    float2 cell = floor(p);
+    float2 place = 0.2 + 0.6 * float2(HashOf(cell), HashOf(cell + 17.0));
+    float d = length(frac(p) - place);
+    float brightness = pow(HashOf(cell + 31.0), 6.0);  // many faint ones, few bright ones
+    float light = brightness * 0.0025 / (d * d + 0.0008) * smoothstep(0.2, 0.05, d);
+    return float3(light, light, light);
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    return float4(StarLayer(s.uv * 16.0, time), 1.0);
+}
+\end{slang}
+
+Light spreads out with one over the square of the distance, which is where the shape \code{1 / (d * d)} comes from. The small number added to it prevents a division by zero in the middle.
+
+\code{pow(x, 6.0)} of an evenly spread random number is mostly tiny and rarely close to 1. In nature, too, small things are common and big ones are rare. It is a good habit to ask what \emph{distribution} you want.
+
+\step{Color, twinkle and depth}
+Several layers with different sizes hide the grid. Hot stars are blue, cooler ones orange. Each one twinkles with its own rhythm.
+
+%! stars2 from=stars1
+\begin{slang}[unbreakable]{The finished sky}
+float3 StarLayer(float2 p, float time)
+{
+    float2 cell = floor(p);
+    float2 place = 0.2 + 0.6 * float2(HashOf(cell), HashOf(cell + 17.0));
+    float d = length(frac(p) - place);
+    float brightness = pow(HashOf(cell + 31.0), 6.0);
+    brightness *= 0.7 + 0.3 * sin(time * (1.0 + 4.0 * HashOf(cell + 47.0)) + 40.0 * HashOf(cell + 53.0));
+    float3 tint = lerp(float3(1.0, 0.6, 0.35), float3(0.55, 0.7, 1.0), HashOf(cell + 61.0));
+    return tint * brightness * 0.0025 / (d * d + 0.0008) * smoothstep(0.2, 0.05, d);
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float3 color = lerp(float3(0.002, 0.003, 0.012), float3(0.02, 0.012, 0.035), s.uv.y);
+    for (int i = 0; i < 4; i++)
+    {
+        float n = float(i);
+        color += StarLayer(s.uv * (7.0 + n * 7.0) + n * 13.7, time) * (1.3 - 0.25 * n);
+    }
+    return float4(color, 1.0);
+}
+\end{slang}
+\shots[0.3]{hash,stars1,stars2}{Static, one layer of stars, and four layers with color.}
+
+\section{Value noise: random, but smooth}
+
+Static jumps from cell to cell. Hills and clouds change gradually. The idea of \term{noise}: put a random number at every corner of a grid, and blend between the corners.
+
+\begin{maths}{blending four corners}
+A pixel lies at the fraction $(f_x,f_y)$ of its cell. The corners have the random values $a$ (top left), $b$ (top right), $c$ (bottom left) and $d$ (bottom right). First blend along the top and the bottom edge, then between the two results:
+\[ \text{top}=\operatorname{lerp}(a,b,f_x),\quad \text{bottom}=\operatorname{lerp}(c,d,f_x),\quad \text{noise}=\operatorname{lerp}(\text{top},\text{bottom},f_y). \]
+A straight blend leaves visible creases at the cell borders, because the slope changes suddenly. So bend the fractions first with the curve $f^2(3-2f)$, which is flat at both ends (\cref{ch03}).
+\end{maths}
+
+\begin{diagram}{Noise blends the random values at the four corners of a cell.}
+\begin{tikzpicture}[scale=2.1]
+  \shade[upper left=ink!75,upper right=ink!15,lower left=ink!25,lower right=ink!60] (0,0) rectangle (1,1);
+  \draw (0,0) rectangle (1,1);
+  \node[left] at (0,1) {$a$}; \node[right] at (1,1) {$b$}; \node[left] at (0,0) {$c$}; \node[right] at (1,0) {$d$};
+  \draw[warm,thick,dashed] (0.35,0) -- (0.35,1); \fill[warm] (0.35,1) circle(0.03) (0.35,0) circle(0.03); \fill[white,draw=warm,thick] (0.35,0.4) circle(0.04);
+  \node[above,warm,font=\small] at (0.35,1) {top}; \node[below,warm,font=\small] at (0.35,0) {bottom};
+\end{tikzpicture}
+\end{diagram}
+
+%! noise from=hash
+\begin{slang}[unbreakable]{Value noise}
+// Smooth random hills, from 0 to 1. One hill is about 1 wide.
+float NoiseAt(float2 p)
+{
+    float2 cell = floor(p);
+    float2 f = p - cell;
+    f = f * f * (3.0 - 2.0 * f);
+    float top = lerp(HashOf(cell), HashOf(cell + float2(1.0, 0.0)), f.x);
+    float bottom = lerp(HashOf(cell + float2(0.0, 1.0)), HashOf(cell + float2(1.0, 1.0)), f.x);
+    return lerp(top, bottom, f.y);
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float value = NoiseAt(s.uv * 8.0);
+    return float4(value, value, value, 1.0);
+}
+\end{slang}
+
+\section{Layers of detail}
+
+A mountain has a large shape, with ridges on it, with boulders on them, with pebbles in between. Each level is smaller \emph{and} lower. Add several layers of noise, each with twice the frequency and half the height. This is called \term{fractal noise} or \term{fBm} (fractional Brownian motion). The layers are called octaves, as in music, where an octave doubles the frequency.
+
+\begin{maths}{how strong is the sum?}
+With $n$ octaves the heights add up to $\tfrac12+\tfrac14+\tfrac18+\dots+\tfrac1{2^n}=1-\tfrac1{2^n}$. So the total never exceeds 1, no matter how many layers you add. Each new layer costs the same time and adds half as much, so more than five or six are rarely worth it.
+\end{maths}
+
+%! fbm from=noise
+\begin{slang}[unbreakable]{Fractal noise}
+// ---- Params ----
+float _Zoom; // @param 4.0 range(1, 20)
+// ---- Functions ----
+float LayeredNoise(float2 p)
+{
+    float sum = 0.0;
+    float height = 0.5;
+    for (int i = 0; i < 6; i++)
+    {
+        sum += height * NoiseAt(p);
+        p = float2(p.x * 1.6 - p.y * 1.2, p.x * 1.2 + p.y * 1.6);  // twice as fine, and turned
+        height *= 0.5;
+    }
+    return sum;
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float value = LayeredNoise(s.uv * _Zoom);
+    return float4(value, value, value, 1.0);
+}
+\end{slang}
+\shots[0.3]{noise,fbm}{One layer of noise, and six.}
+
+The line that changes \code{p} is a rotation and a doubling in one: $1.6=2\cos a$ and $1.2=2\sin a$ for an angle of about $37^\circ$. Without the turn, the grids of all layers lie on top of each other, and the eye notices horizontal and vertical lines.
+
+\tutorial{Clouds}{white clouds that drift over a blue sky.}
+
+\step{From gray to clouds}
+Fractal noise is mostly middle gray. Clouds have clear sky between them. \code{smoothstep} cuts out the range that we want: everything below the first number is sky, everything above the second is dense cloud.
+
+%! clouds1 from=fbm
+\begin{slang}[unbreakable]{Coverage}
+// ---- Params ----
+float _Coverage; // @param 0.5 range(0, 1)
+// ---- Functions ----
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 p = s.uv * _Zoom + float2(time * 0.1, 0.0);
+    float density = smoothstep(0.75 - _Coverage * 0.6, 1.05 - _Coverage * 0.6, LayeredNoise(p));
+    float3 sky = lerp(float3(0.05, 0.2, 0.55), float3(0.35, 0.6, 0.85), s.uv.y);
+    return float4(lerp(sky, float3(1.0, 1.0, 1.0), density), 1.0);
+}
+\end{slang}
+
+\step{Light from above}
+A cloud is bright where the sun reaches it, and darker where there is more cloud between it and the sun. Look a small step towards the light: if there is \emph{less} cloud over there, this place is on the lit side. The difference of two samples is a cheap and convincing kind of shading.
+
+%! clouds2 from=clouds1
+\begin{slang}[unbreakable]{Lit clouds}
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 p = s.uv * _Zoom + float2(time * 0.1, 0.0);
+    float here = LayeredNoise(p);
+    float towardsSun = LayeredNoise(p + float2(0.12, -0.22));
+    float density = smoothstep(0.75 - _Coverage * 0.6, 1.05 - _Coverage * 0.6, here);
+    float light = saturate(0.55 + (here - towardsSun) * 2.2);
+    float3 sky = lerp(float3(0.05, 0.2, 0.55), float3(0.35, 0.6, 0.85), s.uv.y);
+    float3 cloud = lerp(float3(0.32, 0.37, 0.48), float3(1.0, 0.97, 0.92), light);
+    return float4(lerp(sky, cloud, density), 1.0);
+}
+\end{slang}
+\shots[0.3]{clouds1,clouds2}{Cutting clouds out of noise, and light from the upper right.}
+
+\step{Change shape while moving}
+Real clouds also change. We want a third direction, time, through which the noise can move. That needs three-dimensional noise: eight corners of a cube in place of four corners of a square. While we are at it, we use a hash without sine, which stays the same on every graphics card.
+
+%! noise3 from=clouds2 drop=HashOf,NoiseAt,LayeredNoise time=5
+\begin{slang}{Noise in three dimensions}
+float HashOf3(float3 p)
+{
+    float3 q = frac(p * float3(0.3183, 0.3679, 0.4142) + float3(0.11, 0.37, 0.71)) * 17.0;
+    return frac(q.x * q.y * q.z * (q.x + q.y + q.z));
+}
+
+float NoiseAt3(float3 p)
+{
+    float3 cell = floor(p);
+    float3 f = p - cell;
+    f = f * f * (3.0 - 2.0 * f);
+    float2 o = float2(0.0, 1.0);
+    float front = lerp(lerp(HashOf3(cell), HashOf3(cell + o.yxx), f.x), lerp(HashOf3(cell + o.xyx), HashOf3(cell + o.yyx), f.x), f.y);
+    float back = lerp(lerp(HashOf3(cell + o.xxy), HashOf3(cell + o.yxy), f.x), lerp(HashOf3(cell + o.xyy), HashOf3(cell + o.yyy), f.x), f.y);
+    return lerp(front, back, f.z);
+}
+
+float LayeredNoise3(float3 p)
+{
+    float sum = 0.0;
+    float height = 0.5;
+    for (int i = 0; i < 6; i++)
+    {
+        sum += height * NoiseAt3(p);
+        p = float3(p.x * 1.6 - p.y * 1.2, p.x * 1.2 + p.y * 1.6, p.z * 1.7) + 3.7;
+        height *= 0.5;
+    }
+    return sum;
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float3 p = float3(s.uv * _Zoom + float2(time * 0.1, 0.0), time * 0.12);
+    float here = LayeredNoise3(p);
+    float towardsSun = LayeredNoise3(p + float3(0.12, -0.22, 0.0));
+    float density = smoothstep(0.75 - _Coverage * 0.6, 1.05 - _Coverage * 0.6, here);
+    float light = saturate(0.55 + (here - towardsSun) * 2.2);
+    float3 sky = lerp(float3(0.05, 0.2, 0.55), float3(0.35, 0.6, 0.85), s.uv.y);
+    float3 cloud = lerp(float3(0.32, 0.37, 0.48), float3(1.0, 0.97, 0.92), light);
+    return float4(lerp(sky, cloud, density), 1.0);
+}
+\end{slang}
+
+\code{o.yxx} is $(1,0,0)$: swizzling is a compact way to write the eight corners. We will use these three functions in many later chapters. When a listing builds on them, they are not printed again.
+
+\section{Gradient noise}
+
+Look closely at value noise, and you can see blobs that line up with the grid, since the brightest and darkest places always sit on the corners. In 1983 Ken Perlin found a better way while working on effects for films, and later received an Academy Award for it. In \term{gradient noise} each corner holds not a random \emph{height} but a random \emph{slope}. At the corner itself the value is always 0, and the ground tilts from there in a random direction.
+
+\begin{maths}{height from slope}
+If the ground rises in the direction $\vv g$, then at the offset $\vv o$ from the corner its height is $g_x o_x+g_y o_y=\vv g\cdot\vv o$. Each of the four corners predicts a height for the pixel. The predictions are blended as before.
+\end{maths}
+
+%! gradient from=noise
+\begin{slang}[unbreakable]{Gradient noise}
+float SlopeAt(float2 corner, float2 p)
+{
+    float angle = HashOf(corner) * 6.2832;
+    return dot(float2(cos(angle), sin(angle)), p - corner);
+}
+
+// About -0.7 to 0.7, 0 on average.
+float GradientNoise(float2 p)
+{
+    float2 cell = floor(p);
+    float2 f = p - cell;
+    f = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    float top = lerp(SlopeAt(cell, p), SlopeAt(cell + float2(1.0, 0.0), p), f.x);
+    float bottom = lerp(SlopeAt(cell + float2(0.0, 1.0), p), SlopeAt(cell + float2(1.0, 1.0), p), f.x);
+    return lerp(top, bottom, f.y);
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float value = 0.5 + 0.7 * GradientNoise(s.uv * 8.0);
+    return float4(value, value, value, 1.0);
+}
+\end{slang}
+
+The long line with 6, 15 and 10 is $6f^5-15f^4+10f^3$, a stronger version of \code{smoothstep} that Perlin recommended in 2002. Not only its slope but also its curvature is 0 at both ends.
+
+%! contours from=gradient
+\begin{slang}[unbreakable]{A map with contour lines}
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 p = s.uv * 4.0;
+    float height = 0.5 + 0.6 * GradientNoise(p) + 0.3 * GradientNoise(p * 2.0 + 5.0) + 0.12 * GradientNoise(p * 4.0 + 9.0);
+    float3 color = lerp(float3(0.1, 0.3, 0.5), float3(0.25, 0.5, 0.62), smoothstep(0.2, 0.42, height));
+    color = lerp(color, float3(0.72, 0.72, 0.42), smoothstep(0.42, 0.43, height));
+    color = lerp(color, float3(0.28, 0.45, 0.15), smoothstep(0.45, 0.52, height));
+    color = lerp(color, float3(0.45, 0.36, 0.25), smoothstep(0.6, 0.75, height));
+    color = lerp(color, float3(0.95, 0.95, 0.97), smoothstep(0.82, 0.88, height));
+    float level = height * 24.0;
+    float line_ = abs(frac(level + 0.5) - 0.5) / fwidth(level);          // in pixels
+    color *= 0.65 + 0.35 * smoothstep(0.4, 1.4, line_);
+    return float4(color, 1.0);
+}
+\end{slang}
+\shots[0.3]{gradient,contours}{Gradient noise, and three layers of it as a map with contour lines.}
+
+\begin{recap}
+  \item A hash turns a position into a number that looks random but never changes.
+  \item Noise blends random values on a grid. Fractal noise adds finer and lower layers.
+  \item \code{smoothstep} cuts shapes out of noise. The difference of two samples gives light and shade.
+  \item Three-dimensional noise with time as the third coordinate gives shapes that change in place.
+\end{recap}
+
+\begin{exercises}
+  \item Plot \code{NoiseAt(float2(x, 0.0))} in the plotter from \cref{ch05}. Then plot the layered version.
+  \item Let the static from the first shader flicker like a television without a signal, 24 times per second.
+  \item Add a shooting star to the sky that crosses it every five seconds, each time somewhere else.
+  \item Use noise to make the edge of a disc rough, like torn paper.
+  \item Make thin, bright veins: take gradient noise, and look at where it crosses zero with \code{abs}. Layer it for lightning or marble.
+  \item Generate a map as in the last picture, but draw a dotted grid and a compass rose on top.
+\end{exercises}

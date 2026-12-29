@@ -1,0 +1,300 @@
+\bookchapter{ch11}{Light}
+
+Shading is where shaders got their name. In this chapter you light a ball step by step: first the soft light of a matte surface, then sky light, highlights, a glowing rim, lamps that fade with distance, and spotlights. Each step adds a line or two, and each has a reason.
+
+\section{Matte surfaces}
+
+Hold a sheet of paper under a lamp and tilt it. Face-on it is brightest, and along the light it is dark. The reason is geometry. A beam of light that is one hand wide hits a patch one hand wide, if it comes from straight above. If it comes at an angle, the same light is spread over a larger patch.
+
+\begin{diagram}{The same beam lights a larger area when it arrives at an angle, so each point gets less.}
+\begin{tikzpicture}[scale=1]
+  \foreach \x in {0,0.25,...,1.01} \draw[->,warm] (\x,2)--(\x,0.05);
+  \draw[very thick] (-0.8,0)--(1.8,0); \draw[leaf,line width=3pt] (0,0)--(1,0); \node[below] at (0.5,-0.1) {$1$};
+  \begin{scope}[xshift=5cm]
+    \foreach \x in {0,0.25,...,1.01} \draw[->,warm] ($(\x*1.6,0)+(130:2)$)--($(\x*1.6,0)+(130:0.06)$);
+    \draw[very thick] (-0.8,0)--(2.4,0); \draw[leaf,line width=3pt] (0,0)--(1.6,0); \node[below] at (0.8,-0.1) {$1/\cos\theta$};
+    \draw[vec,accent] (0.8,0)--(0.8,1.5) node[right]{$\hatv n$}; \draw (0.8,0.8) arc (90:130:0.8); \node at ($(0.8,0)+(110:1)$) {$\theta$};
+  \end{scope}
+\end{tikzpicture}
+\end{diagram}
+
+\begin{maths}{Lambert's law}
+The area grows by $1/\cos\theta$, so each point gets $\cos\theta$ of the light, where $\theta$ is the angle between the normal $\hatv n$ and the direction to the light $\hatv l$. For unit vectors the cosine is the dot product. If it is negative, the surface faces away and gets nothing:
+\[ \text{brightness}=\max(\hatv n\cdot\hatv l,\;0). \]
+Johann Heinrich Lambert wrote this down in 1760.
+\end{maths}
+
+\tutorial{Lighting a ball}{a lighting model that grows from one line to a complete one.}
+
+\step{Sunlight}
+Start from the ball. The sun is so far away that its direction is the same everywhere.
+
+%! lambert from=ball color=[0.85,0.35,0.2,1]
+\begin{slang}[unbreakable]{Lambert}
+// ---- Params ----
+float3 _SunDirection; // @param -0.6, 0.7, 0.5
+float3 _SunColor;     // @param 1.0, 0.95, 0.85 color
+// ---- Functions ----
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float3 normal = normalize(s.normal);
+    float3 sun = normalize(_SunDirection);
+    float3 light = _SunColor * saturate(dot(normal, sun));
+    return float4(s.albedo * light, 1.0);
+}
+\end{slang}
+
+The paint, \code{s.albedo}, \emph{multiplies} the light (\cref{ch02}). Choose the color of the paint with the control \code{_BaseColor}.
+
+\step{Light from the sky}
+The shadow side is pitch black, as on the moon. On Earth, the whole sky also glows, and the ground reflects some light. Surfaces that face up see the blue sky, those that face down see the ground. The height of the normal tells how much of each. This is \term{hemisphere light}, a cheap approximation of all light that does not come straight from a lamp, which is called \term{ambient light}.
+
+%! hemi from=lambert
+\begin{slang}[unbreakable]{Sky and ground}
+// ---- Params ----
+float3 _SkyColor;    // @param 0.35, 0.5, 0.7 color
+float3 _GroundColor; // @param 0.25, 0.2, 0.15 color
+// ---- Functions ----
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float3 normal = normalize(s.normal);
+    float3 sun = normalize(_SunDirection);
+    float3 light = _SunColor * saturate(dot(normal, sun));
+    light += lerp(_GroundColor, _SkyColor, normal.y * 0.5 + 0.5);
+    return float4(s.albedo * light, 1.0);
+}
+\end{slang}
+
+Light simply adds up. This is why colors have to be linear.
+
+\step{Highlights}
+A polished ball shows a bright spot: a blurry mirror image of the sun. We see it where the surface reflects the sun towards us.
+
+\begin{maths}{the halfway vector}
+A mirror sends light out at the same angle at which it came in. So we see the sun in it exactly when the normal lies \emph{in the middle} between the direction to the sun $\hatv l$ and the direction to the eye $\hatv v$. The middle of two unit vectors is their sum, normalized:
+\[ \hatv h=\frac{\hatv l+\hatv v}{|\hatv l+\hatv v|}. \]
+The closer $\hatv n$ is to $\hatv h$, the brighter: $(\hatv n\cdot\hatv h)^p$. A high power $p$ makes the spot small and sharp, a low one wide and soft. This is the \term{Blinn--Phong} model of 1977.
+\end{maths}
+
+\begin{diagram}{The highlight is where the normal points halfway between light and eye.}
+\begin{tikzpicture}[scale=1.5]
+  \draw[very thick] (-1.6,0)--(1.8,0);
+  \draw[vec,warm] (0,0)--(140:1.4) node[left]{$\hatv l$ to the sun};
+  \draw[vec,accent] (0,0)--(30:1.4) node[right]{$\hatv v$ to the eye};
+  \draw[vec,plum] (0,0)--(85:1.4) node[above left]{$\hatv h$};
+  \draw[vec,ink] (0,0)--(90:1.1) node[right]{$\hatv n$};
+\end{tikzpicture}
+\end{diagram}
+
+%! blinn from=hemi
+\begin{slang}[unbreakable]{Blinn-Phong}
+// ---- Params ----
+float _Gloss; // @param 60.0 range(1, 400)
+float _Shine; // @param 0.5 range(0, 2)
+// ---- Functions ----
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float3 normal = normalize(s.normal);
+    float3 sun = normalize(_SunDirection);
+    float facing = saturate(dot(normal, sun));
+    float3 light = _SunColor * facing;
+    light += lerp(_GroundColor, _SkyColor, normal.y * 0.5 + 0.5);
+    float3 color = s.albedo * light;
+
+    float3 middle = normalize(sun + s.view);
+    float highlight = pow(saturate(dot(normal, middle)), _Gloss);
+    color += _SunColor * highlight * _Shine * facing;
+    return float4(color, 1.0);
+}
+\end{slang}
+
+The highlight is \emph{not} multiplied by the paint. It is light that bounces off the clear surface without ever touching the pigment. That is why a red billiard ball has a white highlight. We do multiply by \code{facing}, so that no highlight appears on the dark side.
+\shots[0.31]{lambert,hemi,blinn}{Sun, sun and sky, and a highlight.}
+
+\step{A rim}
+Look at a lake at your feet: you see the bottom. Look into the distance: the same water is a mirror. Every surface reflects more at a shallow angle. This is the \term{Fresnel effect} (the \emph{s} is silent), and $1-\hatv n\cdot\hatv v$ measures it: 0 where we look straight on, 1 at the silhouette.
+
+%! rim from=blinn
+\begin{slang}[unbreakable]{Fresnel rim}
+// ---- Params ----
+float _Rim; // @param 0.7 range(0, 2)
+// ---- Functions ----
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float3 normal = normalize(s.normal);
+    float3 sun = normalize(_SunDirection);
+    float facing = saturate(dot(normal, sun));
+    float3 sky = lerp(_GroundColor, _SkyColor, normal.y * 0.5 + 0.5);
+    float3 color = s.albedo * (_SunColor * facing + sky);
+
+    float3 middle = normalize(sun + s.view);
+    color += _SunColor * pow(saturate(dot(normal, middle)), _Gloss) * _Shine * facing;
+
+    float grazing = pow(1.0 - saturate(dot(normal, s.view)), 4.0);
+    color += sky * grazing * _Rim;
+    return float4(color, 1.0);
+}
+\end{slang}
+
+A rim separates an object from the background. Film makers place a lamp behind the actor for this reason.
+
+\section{Lamps}
+
+The sun is a direction. A lamp is a \emph{place}. That changes two things: the direction to the light is different at each point, and the light gets weaker with distance.
+
+\begin{maths}{the inverse square law}
+A lamp sends out a fixed amount of light per second, equally in all directions. At the distance $d$ it is spread over a ball with the surface $4\pi d^2$. So each patch gets an amount that is proportional to $1/d^2$. At twice the distance there is a quarter of the light. Very close to the lamp the formula explodes, so in practice we use $1/(d^2+\varepsilon)$ with a small $\varepsilon$.
+\end{maths}
+
+\tutorial{Three colored lamps}{lamps that circle around a ball, and a spotlight.}
+
+\step{A function for one lamp}
+Three lamps mean three times the same calculation: a clear case for a function. Everything about a single lamp goes into \code{LampOn}.
+
+%! lamps from=ball time=1.2 color=[0.8,0.8,0.8,1]
+\begin{slang}{Three moving lamps}
+// ---- Params ----
+float _Gloss; // @param 80.0 range(1, 400)
+// ---- Functions ----
+float3 LampOn(ShadySurface s, float3 normal, float3 lamp, float3 color)
+{
+    float3 way = lamp - s.position;                      // from here to the lamp
+    float d2 = dot(way, way);
+    float3 light = way / sqrt(d2);
+    float facing = saturate(dot(normal, light));
+    float3 middle = normalize(light + s.view);
+    float highlight = pow(saturate(dot(normal, middle)), _Gloss) * 0.8;
+    return color * facing * (s.albedo + highlight) / (d2 + 0.05);
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float3 normal = normalize(s.normal);
+    float3 color = s.albedo * 0.02;
+    for (int i = 0; i < 3; i++)
+    {
+        float a = time + float(i) * 2.0944;              // a third of a circle apart
+        float3 lamp = float3(cos(a) * 0.95, 0.3 * sin(time * 1.3 + float(i) * 2.0), sin(a) * 0.95);
+        float3 tint = 0.5 + 0.5 * cos(float(i) * 2.0944 + float3(0.0, 2.1, 4.2));
+        color += LampOn(s, normal, lamp, tint * 0.45);
+    }
+    return float4(color, 1.0);
+}
+\end{slang}
+
+\step{A spotlight}
+A spotlight is a lamp with a direction. Is the way from the lamp to our point within the cone? Compare the cosine of the angle between the two with the cosine of the opening angle. \code{smoothstep} gives the cone a soft edge.
+
+%! spot from=lamps mesh=Plane scale=3 cam=0.5,0.7,2.3 time=0.4
+\begin{slang}[unbreakable]{Three spotlights on a floor}
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float3 normal = normalize(s.normal);
+    float3 color = s.albedo * 0.015;
+    float tile = frac((floor(s.position.x * 4.0) + floor(s.position.z * 4.0)) * 0.5) * 2.0;
+    for (int i = 0; i < 3; i++)
+    {
+        float n = float(i);
+        float3 lamp = float3((n - 1.0) * 0.8, 1.3, -0.4);
+        float3 target = float3((n - 1.0) * 0.5 + 0.4 * sin(time + n * 2.0), 0.0, 0.3 * cos(time * 1.3 + n));
+        float3 axis = normalize(target - lamp);
+        float cone = smoothstep(0.94, 0.96, dot(normalize(s.position - lamp), axis));
+        float3 tint = 0.55 + 0.45 * cos(n * 2.0944 + float3(0.0, 2.1, 4.2));
+        color += LampOn(s, normal, lamp, tint * 2.6) * cone * lerp(0.45, 1.0, tile);
+    }
+    return float4(color, 1.0);
+}
+\end{slang}
+\shots[0.31]{rim,lamps,spot}{A rim light, three lamps, and three spotlights that cross on a floor.}
+
+$0.94$ is the cosine of 20 degrees, $0.96$ of 16 degrees. Compare cosines, not angles: this saves an \code{acos}, and it is a common trick in all shader code.
+
+\section{Surfaces that are neither matte nor shiny}
+
+\subsection*{Wrapped light}
+Skin, wax, leaves and clouds let some light through, so that it creeps around to the dark side. Scale and shift the dot product: with $w$ between 0 and 1,
+\[ \text{brightness}=\operatorname{saturate}\!\left(\frac{\hatv n\cdot\hatv l+w}{1+w}\right). \]
+
+%! wax from=lambert time=0 color=[0.9,0.55,0.35,1]
+\begin{slang}[unbreakable]{Wax}
+// ---- Params ----
+float _Wrap; // @param 0.6 range(0, 1)
+// ---- Functions ----
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float3 normal = normalize(s.normal);
+    float3 sun = normalize(_SunDirection);
+    float direct = saturate(dot(normal, sun));
+    float wrapped = saturate((dot(normal, sun) + _Wrap) / (1.0 + _Wrap));
+    // light that went through is red
+    float3 through = float3(0.9, 0.2, 0.05) * (wrapped - direct);
+    float3 color = s.albedo * (wrapped * 0.9 + 0.06) + through * 0.5;
+    color += pow(saturate(dot(normal, normalize(sun + s.view))), 25.0) * 0.12;
+    return float4(color, 1.0);
+}
+\end{slang}
+
+\subsection*{Velvet}
+Velvet has tiny hairs that stand up. They catch the light when we look along the surface: dark in the middle, bright at the edge. The opposite of a polished ball.
+
+%! velvet from=lambert color=[0.45,0.02,0.12,1]
+\begin{slang}[unbreakable]{Velvet}
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float3 normal = normalize(s.normal);
+    float3 sun = normalize(_SunDirection);
+    float grazing = 1.0 - saturate(dot(normal, s.view));
+    float lit = saturate(dot(normal, sun) * 0.5 + 0.5);
+    float3 color = s.albedo * (0.25 * lit + 0.05);
+    color += lerp(s.albedo, float3(1.0, 0.7, 0.75), 0.35) * pow(grazing, 2.5) * lit * 1.4;
+    return float4(color, 1.0);
+}
+\end{slang}
+
+\subsection*{Brushed metal}
+Fine scratches that all run the same way stretch the highlight across them. This is called \term{anisotropic} reflection. The trick by James Kajiya and Timothy Kay from 1989 treats the surface as a bundle of threads. A thread with the direction $\hatv t$ is brightest where $\hatv h$ is perpendicular to it, and the sine of the angle between them is $\sqrt{1-(\hatv t\cdot\hatv h)^2}$.
+
+%! brushed from=lambert color=[0.75,0.72,0.68,1]
+\begin{slang}[unbreakable]{Brushed metal}
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float3 normal = normalize(s.normal);
+    float3 sun = normalize(_SunDirection);
+    float3 middle = normalize(sun + s.view);
+    // around the axis
+    float3 thread = normalize(cross(float3(0.0, 1.0, 0.0), normal) + 0.0001);
+    float scratch = frac(sin(floor(s.objectPosition.y * 260.0) * 12.9898) * 43758.5453) - 0.5;
+    middle = normalize(middle + thread * scratch * 0.12);
+
+    float along = dot(thread, middle);
+    float highlight = pow(sqrt(saturate(1.0 - along * along)), 90.0);
+    float facing = saturate(dot(normal, sun) * 0.7 + 0.3);
+    float3 color = s.albedo * (0.12 + 0.18 * facing + scratch * 0.05);
+    color += s.albedo * highlight * facing * 0.95;
+    return float4(color, 1.0);
+}
+\end{slang}
+\shots[0.31]{wax,velvet,brushed}{Wax, velvet and brushed metal: small changes to the same few dot products.}
+
+\code{cross(up, normal)} is perpendicular to the axis and lies in the surface. That is the direction ``once around'', along which a lathe leaves its scratches.
+
+\section{What we left out}
+
+There are no cast shadows here. Our pixel does not know whether another object stands in the way of the light, because it knows only itself. Engines solve this by first drawing the scene as seen from the lamp and remembering the distances. When you export a shader with \code{LitSurface} (\cref{ch16}), the engine does this for you. In the world of \cref{ch26}, where objects are formulas, we can find shadows on our own.
+
+\begin{recap}
+  \item Matte light: \code{saturate(dot(normal, light))}. It multiplies the paint.
+  \item Hemisphere light fills the shadows with the colors of sky and ground.
+  \item Highlight: \code{pow(saturate(dot(normal, middle)), gloss)}. It is added on top.
+  \item Rim: \code{pow(1 - dot(normal, view), power)}.
+  \item Lamps fade with $1/d^2$. Spotlights compare cosines.
+\end{recap}
+
+\begin{exercises}
+  \item Let the sun rise and set by moving \code{_SunDirection} with the time. Its color should become red near the horizon.
+  \item Give the ball two highlights, a sharp one and a wide, dim one, as on lacquered wood.
+  \item Add a lamp to the ball that flickers like a candle. Use noise over time.
+  \item Light a cube with the lamps shader. Why does each side look so even? Lower \code{_Gloss} and move the lamps closer.
+  \item The highlight formula by Phong (1975) reflects the light direction and compares it with the view: \code{pow(saturate(dot(reflect(-sun, normal), s.view)), p)}. Show both models next to each other, split at \code{s.objectPosition.x}. Which $p$ makes them look alike?
+  \item Create a pearl: a white base, and a rim whose color shifts from pink to green with the viewing angle. The cosine palette of \cref{ch08} helps.
+\end{exercises}

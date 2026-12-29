@@ -1000,8 +1000,10 @@ const char* const kGodotCompute = R"(#[compute]
 #define lerp mix
 #define frac fract
 #define saturate(x) clamp(x, 0.0, 1.0)
-#define ddx(x) (x) // only exist in fragment shaders
+#define ddx(x) (x) // these only exist in fragment shaders
 #define ddy(x) (x)
+#define fwidth(x) (x)
+#define discard
 
 layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 

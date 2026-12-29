@@ -1,0 +1,157 @@
+\bookchapter{ch29}{Into the game engine}
+
+Shady is a workbench. The finished piece belongs into a game, a film or an installation. This chapter shows how your shaders get into Unity, Unreal Engine and Godot, what is different there, and how to write shaders that survive the journey.
+
+\section{One click}
+
+\tutorial{Send a shader to an engine}{the rust from \cref{ch16} in a real scene.}
+
+\step{Install the bridge}
+Choose \ui{Send > Install bridge plugin...} and select the folder of your engine project. This is needed once per project. Unity needs the \emph{Universal Render Pipeline}, Godot version 4.4 or later. Then:
+
+\begin{itemize}
+  \item \textbf{Unity:} open the project. Nothing else to do.
+  \item \textbf{Unreal:} restart the editor if it was open, since plugins are only loaded at the start.
+  \item \textbf{Godot:} if it was open, turn on \ui{Shady Bridge} in \ui{Project > Project Settings > Plugins}.
+\end{itemize}
+
+\step{Send}
+Open the shader \code{rust}. After a few seconds, your project appears in the \ui{Send} menu. Click it. The engine imports the shader, the textures and the mesh, creates the materials with your values, and builds an object. Shady's log tells you when it is ready.
+
+\step{Put it into the scene}
+
+\begin{center}\small
+\begin{tabular}{ll}
+\toprule
+Unity & Drag \code{Assets/Shady/<name>/<name>.prefab} into the scene\\
+Unreal & Drag \code{/Game/Shady/<name>/BP\_<name>} into the level\\
+Godot & Drag \code{res://shady/<name>/<name>.tscn} into the scene\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Move a lamp around it. The rust reacts to the lights of the engine, casts and receives shadows, and mirrors its surroundings, because it is written with \code{LitSurface}.
+
+\step{Change values there}
+Your parameters are in the material (Unity and Unreal) or on the object (Godot), with the values from Shady. You can use the same material with other values on many objects.
+
+\step{Keep working}
+\key{Ctrl+E} sends again. With \ui{Send > Update on save}, saving is enough: put both windows side by side and see each change in the real scene.
+
+\section{One object or a crowd?}
+
+\ui{Send > Send instances} decides what arrives:
+
+\begin{itemize}
+  \item \textbf{Off:} an ordinary object with an ordinary material. \code{ComputeInstance} is not used. You can put the material on any other mesh. Right for materials such as rust, glass or water.
+  \item \textbf{On:} the whole crowd, with your compute stage. Right for the meadow, the city, the fountain. Also for the apple and the planet, which consist of two instances.
+\end{itemize}
+
+\begin{pitfall}[Unreal and memory]
+In an Unreal material there is no memory between frames, so simulations from \cref{ch22} stand still there. The files of \ui{Export > Unreal} contain a real compute shader for them. Everything that is a function of time works.
+\end{pitfall}
+
+\section{Lit or unlit?}
+
+\begin{center}\small
+\begin{tabularx}{\linewidth}{lX}
+\toprule
+\code{ShadeFragment} & You decide the final color. Looks the same everywhere, ignores the lamps of the scene. For stylized looks, effects, screens, skies\\
+\code{LitSurface} & You describe the material. The engine calculates the light. For everything that should fit into a scene\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+To convert one of the shaders with their own sun from \cref{part:space,part:materials}, throw away all lines with \code{sun}, and return what is left as a \code{ShadyMaterial}:
+
+%! oceanlit from=ch19/sea2 drop=SkyAt
+\begin{slang}{The ocean as a material}
+ShadyMaterial LitSurface(ShadySurface s, float time)
+{
+    float2 p = s.position.xz;
+    float2 ripple = float2(0.0, 0.0);
+    for (int i = 0; i < 6; i++)
+    {
+        float n = float(i);
+        float2 d = float2(cos(n * 2.4 + 0.5), sin(n * 2.4 + 0.5));
+        float k = 22.0 * pow(1.4, n);
+        ripple += d * cos(dot(d, p) * k + time * sqrt(k) * 1.3 + n * 2.0) * 0.022;
+    }
+    float height = s.position.y;
+    float lace = NoiseAt(p * 9.0 + time * 0.2) * 0.6 + NoiseAt(p * 24.0 - time * 0.3) * 0.4;
+    float foam = smoothstep(1.0 - _Foam, 1.25 - _Foam, height * 3.2 + lace * 0.75);
+
+    ShadyMaterial m;
+    m.color = lerp(s.albedo * 0.5 + float3(0.01, 0.13, 0.12) * smoothstep(-0.05, 0.22, height), float3(0.85, 0.9, 0.92), foam);
+    m.emission = float3(0.0, 0.0, 0.0);
+    m.normal = normalize(normalize(s.normal) + float3(ripple.x, 0.0, ripple.y));
+    m.metallic = 0.0;
+    m.roughness = lerp(0.06, 0.8, foam);  // smooth water, dull foam
+    m.alpha = 1.0;
+    return m;
+}
+\end{slang}
+\shot[0.42]{oceanlit}{In Shady's simple light it looks plainer than before. In an engine, it reflects the sky of the scene.}
+
+\section{Rules for code that travels}
+
+Unity and Unreal read your code as HLSL, Godot reads it as GLSL. Shady does not translate: everything between \code{// @portable-begin} and \code{// @portable-end} is copied as it is. The languages are close relatives, but not twins. All code in this book follows these rules:
+
+\begin{center}\small
+\begin{tabularx}{\linewidth}{lX}
+\toprule
+\textbf{Rule} & \textbf{Reason}\\
+\midrule
+\code{1.0}, not \code{1} & GLSL does not turn whole numbers into floats everywhere\\
+\code{float3(x, x, x)}, not \code{(float3)x} & This conversion does not exist in GLSL\\
+\code{pow(color, float3(k, k, k))}, not \code{pow(color, k)} & In GLSL both sides of \code{pow} have the same type\\
+Helpers above their use & The compilers of the engines read from top to bottom\\
+No \code{fmod}, \code{atan2}, \code{mul} & Missing in GLSL, or different for negative numbers\\
+No \code{static}, \code{half}, \code{let}, \code{var} & Exist in one of the languages only\\
+\code{ddx}, \code{ddy}, \code{fwidth} only for pixels & There are no neighbors in the other stages\\
+Avoid names like \code{line}, \code{sample}, \code{active} & Reserved words somewhere. A \code{\_} at the end helps\\
+Avoid common names for functions & The engine may have a \code{Hash} or \code{Noise} of its own\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\subsection*{What is converted for you}
+Unity's $x$ axis points the other way. In Unreal, up is $z$, and lengths are in centimeters. Colors may be linear or not. The plugins take care of all of this, so your functions receive the same numbers as in Shady.
+
+\section{The engines by hand}
+
+You will also want to read and change shaders that others wrote. Here is how the terms of this book translate:
+
+\begin{center}\footnotesize
+\begin{tabularx}{\linewidth}{lXXX}
+\toprule
+\textbf{Shady} & \textbf{Unity (URP, HLSL)} & \textbf{Unreal (material)} & \textbf{Godot}\\
+\midrule
+\code{ShadeFragment} & fragment function, \code{SV\_Target} & Emissive Color, unlit & \code{fragment()}, \code{unshaded}\\
+\code{LitSurface} & \code{SurfaceData} & the pins of the node & \code{ALBEDO}, \code{ROUGHNESS}, \dots\\
+\code{DisplaceVertex} & vertex function & World Position Offset & \code{vertex()}, \code{VERTEX}\\
+\code{PostProcess} & Full Screen Pass & Post Process material & quad or compositor effect\\
+\code{s.uv} & \code{TEXCOORD0} & TexCoord & \code{UV}\\
+\code{s.normal} & \code{normalWS} & VertexNormalWS & \code{NORMAL} (view space!)\\
+\code{time} & \code{\_Time.y} & Time & \code{TIME}\\
+\code{SampleMain(uv)} & \code{SAMPLE\_TEXTURE2D} & Texture Sample & \code{texture(tex, uv)}\\
+\code{lerp}, \code{frac} & the same & Lerp, Frac & \code{mix}, \code{fract}\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Node editors such as Shader Graph or Unreal's material editor are the same thing in another dress: each node is a function call, each wire is a variable. If you can read this book, you can read them.
+
+\begin{recap}
+  \item Install the bridge once, then \key{Ctrl+E}.
+  \item Turn off \ui{Send instances} for materials, leave it on for crowds.
+  \item \code{LitSurface} for things in a scene, \code{ShadeFragment} for full control.
+  \item Follow the portable rules from the start. Converting later is more work.
+\end{recap}
+
+\begin{exercises}
+  \item Send three materials from this book to your engine and build a small still life with real lamps.
+  \item Convert the boulder of \cref{ch14} to \code{LitSurface}.
+  \item Rebuild the toon shader in the node editor of your engine, from memory.
+  \item Find a shader on the web that is written in GLSL and bring it into Shady. (Replace \code{vec3}, \code{mix}, \code{fract} and \code{mod}. Mind the direction of $y$, and the license.)
+\end{exercises}

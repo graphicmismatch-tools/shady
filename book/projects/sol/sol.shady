@@ -1,0 +1,278 @@
+{
+ "shady": 2,
+ "active": 0,
+ "shaders": [
+  {
+   "shader": "bricks.slang",
+   "mesh": "Quad",
+   "subdivision": 0,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0,
+    0,
+    1.18
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ]
+  },
+  {
+   "shader": "heart.slang",
+   "mesh": "Quad",
+   "subdivision": 0,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0,
+    0,
+    1.18
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ],
+   "time": 0.21
+  },
+  {
+   "shader": "gears.slang",
+   "mesh": "Quad",
+   "subdivision": 0,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0,
+    0,
+    1.18
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ],
+   "time": 1
+  },
+  {
+   "shader": "honeycomb.slang",
+   "mesh": "Quad",
+   "subdivision": 0,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0,
+    0,
+    1.18
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ],
+   "time": 1
+  },
+  {
+   "shader": "lightning.slang",
+   "mesh": "Quad",
+   "subdivision": 0,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0,
+    0,
+    1.18
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ],
+   "time": 0.6
+  },
+  {
+   "shader": "puddle.slang",
+   "mesh": "Quad",
+   "subdivision": 0,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0,
+    0,
+    1.18
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ],
+   "time": 2
+  },
+  {
+   "shader": "ship.slang",
+   "mesh": "Quad",
+   "subdivision": 0,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0,
+    0,
+    1.18
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ]
+  },
+  {
+   "shader": "sierpinski.slang",
+   "mesh": "Quad",
+   "subdivision": 0,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0,
+    0,
+    1.18
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ]
+  },
+  {
+   "shader": "pumpkin.slang",
+   "mesh": "Sphere",
+   "subdivision": 3,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0.6,
+    0.45,
+    1.7
+   ],
+   "clearColor": [
+    0.1,
+    0.08,
+    0.15
+   ],
+   "time": 0,
+   "baseColor": [
+    0.95,
+    0.35,
+    0.03,
+    1
+   ]
+  },
+  {
+   "shader": "lava.slang",
+   "mesh": "Sphere",
+   "subdivision": 3,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0.7,
+    0.25,
+    1.5
+   ],
+   "clearColor": [
+    0.004,
+    0.005,
+    0.012
+   ],
+   "time": 1,
+   "baseColor": [
+    1,
+    1,
+    1,
+    1
+   ]
+  },
+  {
+   "shader": "galaxy.slang",
+   "mesh": "Sphere",
+   "subdivision": 0,
+   "instances": 20000,
+   "sendInstances": true,
+   "extrudeAmount": 0,
+   "camera": [
+    0.4,
+    0.75,
+    2.7
+   ],
+   "clearColor": [
+    0.01,
+    0.012,
+    0.03
+   ],
+   "baseColor": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "time": 4,
+   "blend": "Additive",
+   "cull": "Back"
+  },
+  {
+   "shader": "fireworks.slang",
+   "mesh": "Sphere",
+   "subdivision": 0,
+   "instances": 6000,
+   "sendInstances": true,
+   "extrudeAmount": 0,
+   "camera": [
+    0.3,
+    0.05,
+    3.6
+   ],
+   "clearColor": [
+    0.01,
+    0.012,
+    0.03
+   ],
+   "baseColor": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "time": 3.1,
+   "blend": "Additive",
+   "cull": "Back"
+  },
+  {
+   "shader": "carved.slang",
+   "mesh": "Quad",
+   "subdivision": 0,
+   "instances": 1,
+   "sendInstances": false,
+   "extrudeAmount": 0,
+   "camera": [
+    0,
+    0,
+    1.18
+   ],
+   "clearColor": [
+    0.13,
+    0.14,
+    0.17
+   ],
+   "time": 0
+  }
+ ]
+}

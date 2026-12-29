@@ -1,0 +1,310 @@
+\bookchapter{ch18}{Transparency, glass and energy}
+
+Glass, soap bubbles, ghosts, force fields, fire: a good part of the most impressive effects let us see what lies behind. This chapter explains how the GPU mixes a new pixel with the one that is there already, why this causes trouble, and what you can make with it.
+
+\section{Blending}
+
+So far, a new pixel replaced the old one. With \ui{Blend} set to \ui{Alpha}, the fourth component of your color decides how much of each to keep:
+
+\begin{maths}{the two blend modes}
+\textbf{Alpha} mixes: $\;\text{result}=\alpha\cdot\text{new}+(1-\alpha)\cdot\text{old}$. This is \code{lerp(old, new, alpha)}. Use it for things that cover: glass, smoke, leaves.
+
+\textbf{Additive} adds light: $\;\text{result}=\alpha\cdot\text{new}+\text{old}$. Use it for things that glow: fire, lasers, holograms. Black disappears by itself, and it can only make a picture brighter.
+\end{maths}
+
+\begin{pitfall}[The order matters]
+Red glass in front of blue glass is not the same as blue in front of red. Alpha blending is only correct if the far things are drawn first. Shady sorts the \emph{instances} by distance for you, and so do engines with objects. But nobody sorts the triangles within one mesh. For closed objects, set \ui{Cull faces} to \ui{Back}: then the far side is not drawn at all. Additive blending has no such problem, since $a+b=b+a$.
+\end{pitfall}
+
+\section{Dissolving}
+
+\tutorial{Burning away}{an object that vanishes in glowing embers.}
+
+\step{Holes}
+Compare noise with a threshold. Where the noise is smaller, throw the pixel away. Raise the threshold and the holes grow until nothing is left. For this we do not even need blending: a pixel is either there or not.
+
+\step{Embers}
+Just before a pixel vanishes, it should glow. The distance to the threshold, \code{pattern - _Amount}, tells how soon it will be its turn. A narrow band next to the hole is white-hot, a wider one orange, and a still wider one is charred.
+
+%! dissolve from=ch16/rust drop=_Age,WearAt,BumpHeight,BumpedNormal mesh=Cube color=[0.35,0.4,0.5,1] sub=0
+\begin{slang}[unbreakable]{Burning away}
+// ---- Params ----
+float _Amount; // @param 0.5 range(0, 1)
+// ---- Functions ----
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float pattern = saturate((LayeredNoise3(s.objectPosition * 4.0) - 0.2) / 0.55);
+    float left = pattern * 1.02 - _Amount;                             // below 0 it is gone
+    if (left < 0.0)
+        discard;
+    float light = 0.25 + 0.75 * saturate(dot(normalize(s.normal), normalize(float3(-0.4, 0.8, 0.5))));
+    float3 color = s.albedo * light;
+    float burning = _Amount > 0.0 ? 1.0 : 0.0;
+    color *= lerp(1.0, smoothstep(0.03, 0.16, left), burning);         // charred
+    color += float3(1.0, 0.25, 0.03) * exp(-left * 45.0) * 2.5 * burning;
+    color += float3(1.0, 0.8, 0.4) * exp(-left * 140.0) * 2.0 * burning;
+    return float4(color, 1.0);
+}
+\end{slang}
+%= dissolve_a from=dissolve p._Amount=0.25
+%= dissolve_b from=dissolve p._Amount=0.72
+\shots[0.31]{dissolve_a,dissolve,dissolve_b}{The slider at 0.25, 0.5 and 0.72.}
+
+\step{Give it a direction}
+Add the height to the pattern, and the fire climbs from the bottom to the top. Any gradient works, for example the distance from the point where a spell has hit.
+
+\section{Holograms and force fields}
+
+\tutorial{A hologram}{scan lines, flicker and glitches, with additive light.}
+
+\step{Only the edges glow}
+Set \ui{Blend} to \ui{Additive} and \ui{Cull faces} to \ui{None}, so that we also see the far side through the near one. The Fresnel term makes the outline bright and the middle thin.
+
+\step{Lines and glitches}
+Lines in world space scroll upwards. Now and then, a slice of the object jumps sideways. We do this in the vertex stage with a hash of the time and the slice.
+
+%! holo from=ch12/twist drop=_Twist,RotateBy blend=Additive cull=None color=[0.1,0.6,1,1] time=2.33 sub=5 clear=[0.02,0.03,0.05]
+\begin{slang}{Hologram}
+// ---- Params ----
+float _Glitch; // @param 0.5 range(0, 1)
+// ---- Functions ----
+float HashAt(float x)
+{
+    return frac(sin(x * 12.9898) * 43758.5453);
+}
+
+float3 DisplaceVertex(ShadyVertex v, float time)
+{
+    float3 p = v.position;
+    float slice = floor(p.y * 12.0);
+    float beat = floor(time * 9.0);
+    float jump = step(1.0 - 0.35 * _Glitch, HashAt(slice * 7.0 + beat));
+    p.x += (HashAt(slice + beat * 3.0) - 0.5) * 0.35 * jump;
+    return p;
+}
+
+float3 DisplaceNormal(ShadyVertex v, float time)
+{
+    return v.normal;
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float facing = abs(dot(normalize(s.normal), s.view));  // abs: we also see the inside
+    float edge = pow(1.0 - facing, 2.0);
+    float fine = 0.6 + 0.4 * sin(s.position.y * 180.0 - time * 8.0);
+    float sweep = exp(-6.0 * frac(s.position.y * 0.6 - time * 0.35));
+    float2 border = min(s.uv, 1.0 - s.uv);
+    float frame = exp(-min(border.x, border.y) * 60.0);
+    float flicker = 0.85 + 0.15 * HashAt(floor(time * 24.0));
+    float glow = (0.12 + edge * 0.6 + frame + sweep * 0.35) * fine * flicker;
+    return float4(s.albedo * glow, 1.0);
+}
+\end{slang}
+
+\step{A force field}
+A shield needs a pattern of hexagons, a rim, and a ripple where something hits it. We take the hexagon function from \cref{ch06}. The mesh is a sphere.
+
+%! shield from=ball blend=Additive cull=None color=[0.1,0.45,1,1] time=0.42 clear=[0.02,0.03,0.05]
+\begin{slang}{Force field}
+// ---- Params ----
+float3 _HitDirection; // @param 0.6, 0.3, 0.9
+// ---- Functions ----
+float HexDistance(float2 p)  // 0 in the center, 0.5 at the border
+{
+    p = abs(p);
+    return max(p.x, dot(p, float2(0.5, 0.8660254)));
+}
+
+float HexEdge(float2 p)  // distance to the nearest border
+{
+    float2 size = float2(1.0, 1.7320508);
+    float2 a = p - size * floor(p / size + 0.5);
+    float2 b = p - size * (floor(p / size) + 0.5);
+    float2 nearest = dot(a, a) < dot(b, b) ? a : b;
+    return 0.5 - HexDistance(nearest);
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float3 normal = normalize(s.normal);
+    float edge = pow(1.0 - abs(dot(normal, s.view)), 2.5);
+    float3 w = abs(normal);  // triplanar, as in the last chapters
+    float2 p = w.y > max(w.x, w.z) ? s.objectPosition.xz : (w.x > w.z ? s.objectPosition.zy : s.objectPosition.xy);
+    float cells = exp(-HexEdge(p * 12.0) * 16.0);
+
+    // angle to the hit
+    float away = acos(clamp(dot(normal, normalize(_HitDirection)), -1.0, 1.0));
+    float age = frac(time * 0.8);
+    float wave = exp(-abs(away - age * 2.5) * 9.0) * (1.0 - age);
+    float glow = edge * 0.8 + cells * (0.12 + edge * 0.5 + wave * 3.0) + wave * 0.35;
+    return float4(s.albedo * glow + float3(0.6, 0.8, 1.0) * cells * wave, 1.0);
+}
+\end{slang}
+
+\section{Glass}
+
+Glass does two things: its surface reflects, more so at the rim, and light that enters it is bent.
+
+\begin{maths}{Snell's law}
+Light is slower in glass than in air, by the factor $\eta\approx1.5$, called the \term{index of refraction}. (Water 1.33, diamond 2.4.) When a ray enters at an angle, one side of the wave front is slowed down first, and the ray turns, like a cart with one wheel in the sand:
+\[ \sin\theta_{\text{air}}=\eta\,\sin\theta_{\text{glass}}. \]
+\code{refract(direction, normal, ratio)} calculates the new direction. The ratio is \emph{from over to}: $1/1.5$ when entering glass, and $1.5$ when leaving. Leaving at a flat angle, there is no solution, because the sine cannot be greater than 1. Then all light is reflected back. That is why diamonds sparkle.
+\end{maths}
+
+\tutorial{A crystal ball}{reflection, refraction with a rainbow, and Fresnel.}
+
+\step{In and out}
+We follow the ray on its way through the ball: in at the front, straight on, and out at the back. The path inside a ball with radius $r$ is easy: a ray that enters at $\vv p$ in the direction $\hatv d$ leaves it at $\vv p+t\,\hatv d$ with $t=-2\,\vv p\cdot\hatv d$. (Put it into $|\vv p+t\,\hatv d|^2=r^2$ and use $|\vv p|^2=r^2$.) There, we refract again. In the end we ask the world function of \cref{ch16} what lies in that direction.
+
+\step{Colors}
+Blue light is bent a little more than red. So we do all of it three times, with slightly different indices, and take one channel from each. This is \term{dispersion}, and it is how a prism makes a rainbow.
+
+%! glass from=ch16/pbr2 color=[1,1,1,1] drop=PbrLight,PbrAmbient,_Metallic,_Roughness cam=0.35,0.15,1.5
+\begin{slang}{Crystal ball}
+// ---- Params ----
+float _Index;    // @param 1.5 range(1, 2.4)
+float _Rainbow;  // @param 0.04 range(0, 0.2)
+// ---- Functions ----
+float3 RoomAt(float3 d)  // the world, with something to see in it
+{
+    float3 color = WorldAt(d, 0.0);
+    if (d.y < -0.02)
+    {
+        float2 p = d.xz / -d.y * 1.5;                                   // a checkered floor
+        float tile = frac((floor(p.x) + floor(p.y)) * 0.5) * 2.0;
+        color = lerp(float3(0.05, 0.1, 0.12), float3(0.8, 0.75, 0.65), tile);
+        color = lerp(float3(0.35, 0.38, 0.4), color, exp(-0.12 * length(p)));
+    }
+    return color;
+}
+
+float3 ThroughBall(float3 p, float3 direction, float index)
+{
+    float3 normal = normalize(p);
+    float3 inside = refract(direction, normal, 1.0 / index);
+    float3 leave = p - 2.0 * dot(p, inside) * inside;
+    float3 outside = refract(inside, -normalize(leave), index);
+    if (dot(outside, outside) < 0.5)
+        outside = reflect(inside, -normalize(leave));                   // total reflection
+    return RoomAt(outside);
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float3 normal = normalize(s.normal);
+    float3 through;
+    through.r = ThroughBall(s.objectPosition, -s.view, _Index - _Rainbow).r;
+    through.g = ThroughBall(s.objectPosition, -s.view, _Index).g;
+    through.b = ThroughBall(s.objectPosition, -s.view, _Index + _Rainbow).b;
+    float fresnel = 0.04 + 0.96 * pow(1.0 - saturate(dot(normal, s.view)), 5.0);
+    float3 color = lerp(through, WorldAt(reflect(-s.view, normal), 0.0), fresnel);
+    return float4(color, 1.0);
+}
+\end{slang}
+
+The ball shows the world upside down, just as a real one does. (To see the real background, use what engines offer: a picture of the scene behind the object, which is sampled at a shifted place.)
+
+\tutorial{A soap bubble}{colors that come from the thickness of the film.}
+
+\step{Where the colors come from}
+
+\begin{maths}{thin-film interference}
+A soap film is thinner than a thousandth of a millimeter. Light is reflected at its front \emph{and} its back. The second part travels a longer way, by $\Delta=2\,\eta\,d\cos\theta$, where $d$ is the thickness. If $\Delta$ is a whole number of wavelengths $\lambda$, both waves swing together and the color is strong. At half a wavelength more, they cancel. At the front, the wave is also flipped, which shifts everything by half a wavelength. So the brightness of the color with the wavelength $\lambda$ is
+\[ I=\sin^2\!\left(\frac{\pi\,\Delta}{\lambda}\right). \]
+Red has $\lambda\approx650$ nm, green 530 and blue 450. Each reaches its maximum at another thickness. That makes the colors.
+\end{maths}
+
+\step{Bubble}
+Gravity makes the film thinner at the top, and swirls of noise move it around. The middle of the bubble is nearly invisible: \code{alpha} follows Fresnel.
+
+%! bubble from=ch12/slime drop=LumpAt,_Lumps,_Size color=[1,1,1,1] cull=Back blend=Alpha cam=0.7,0.3,1.55 time=3 sub=4
+\begin{slang}{Soap bubble}
+// ---- Params ----
+float _Thickness; // @param 420.0 range(100, 1000)
+// ---- Functions ----
+float3 DisplaceVertex(ShadyVertex v, float time)
+{
+    float wobble = 0.012 * sin(time * 3.0 + v.position.y * 9.0) + 0.01 * sin(time * 2.3 + v.position.x * 8.0);
+    return v.position * (1.0 + wobble);
+}
+
+float3 FilmColor(float thickness, float cosine)
+{
+    float path = 2.0 * 1.33 * thickness * cosine;                         // in nanometers
+    float3 wave = sin(3.1416 * path / float3(650.0, 530.0, 450.0));
+    return wave * wave;
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float3 normal = normalize(s.normal);
+    float3 p = s.objectPosition * 3.0;
+    float swirl = NoiseAt3(p + float3(0.0, -time * 0.3, 0.0));
+    swirl = NoiseAt3(p * 1.5 + swirl * 3.0 + float3(time * 0.1, 0.0, 0.0));
+    float thickness = _Thickness * (1.0 - s.objectPosition.y * 0.9) * (0.6 + 0.8 * swirl);
+    float facing = saturate(dot(normal, s.view));
+    float inside = sqrt(1.0 - (1.0 - facing * facing) / (1.33 * 1.33));    // Snell
+    float edge = pow(1.0 - facing, 2.0);
+
+    float3 color = FilmColor(thickness, inside) * (0.35 + edge);
+    float window = smoothstep(0.93, 0.95, dot(reflect(-s.view, normal), normalize(float3(-0.5, 0.7, 0.5))));
+    float window2 = smoothstep(0.97, 0.98, dot(reflect(-s.view, normal), normalize(float3(0.6, -0.5, 0.5))));
+    color += window + window2 * 0.5;
+    float alpha = saturate(0.12 + 0.75 * edge + window * 0.7 + window2 * 0.3);
+    return float4(color, alpha);
+}
+\end{slang}
+\shots[0.235]{holo,shield,glass,bubble}{Hologram, force field at the moment of a hit, crystal ball, and soap bubble.}
+
+\section{Fire}
+
+\tutorial{A flame on a card}{a complete effect on a single transparent quad.}
+
+\step{The body}
+A flame is noise that rises, inside a shape that gets thinner towards the top. We subtract the shape from the noise, so the flame is eaten away at its borders.
+
+\step{The colors of heat}
+The brightness runs through red, orange and yellow to white: a gradient by one number, like the thermal image in \cref{ch08}. In linear colors, \code{float3(1.6, 0.5, 0.12) * heat}, squared, does it almost alone.
+
+%! fire from=ch07/noise drop=_Zoom blend=Additive time=1.7 clear=[0.01,0.01,0.02]
+\begin{slang}[unbreakable]{Fire}
+// ---- Params ----
+float _Speed; // @param 1.6 range(0, 4)
+// ---- Functions ----
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 p = float2(s.uv.x * 2.0 - 1.0, 1.0 - s.uv.y);  // y from 0 at the bottom to 1
+    float t = time * _Speed;
+    float rise = NoiseAt(float2(p.x * 2.5, p.y * 2.0 - t));
+    p.x += (rise - 0.5) * 0.55 * p.y;  // it licks from side to side
+    float fine = 0.6 * NoiseAt(float2(p.x * 5.0, p.y * 4.0 - t * 1.6)) + 0.4 * NoiseAt(float2(p.x * 11.0, p.y * 8.0 - t * 2.4));
+
+    float width = 0.55 * pow(max(1.0 - p.y, 0.0), 0.7) * smoothstep(-0.05, 0.2, p.y);
+    float body = 1.0 - abs(p.x) / max(width, 0.001);  // 1 on the axis, 0 at the border
+    float heat = saturate(body * 1.1 + 0.25 - p.y * 0.7 - (1.0 - fine) * 0.75);
+    float3 color = float3(1.6, 0.55, 0.14) * heat * 1.5;
+    color = color * color;
+    // blue at the foot
+    color += float3(0.05, 0.12, 0.6) * smoothstep(0.25, 0.0, p.y) * saturate(body) * 0.6;
+    return float4(color, 1.0);
+}
+\end{slang}
+\shot[0.32]{fire}{A flame on one quad.}
+
+\begin{recap}
+  \item Alpha blending covers, additive blending adds light. Alpha needs the right order.
+  \item \code{discard} removes a pixel. Compare noise with a threshold to dissolve things.
+  \item Fresnel makes transparent objects readable: thin in the middle, strong at the edge.
+  \item \code{refract} bends a ray. The ratio is from over to.
+  \item The colors of thin films come from the thickness, by interference.
+\end{recap}
+
+\begin{exercises}
+  \item Let the cube dissolve from the bottom to the top, and then build itself up again.
+  \item Make an X-ray image: additive, dark in the middle, bright at the edges, in cold white.
+  \item Give the shield three hits at different places and times.
+  \item Turn the crystal ball into a marble with a twisted ribbon of color inside. (Where along the path through the ball is the ribbon?)
+  \item Make an oil puddle: the film colors on a dark plane, with noise for the thickness.
+  \item Change the fire into a candle flame, into green poison smoke with alpha blending, and into a waterfall.
+\end{exercises}

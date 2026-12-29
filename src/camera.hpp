@@ -2,6 +2,8 @@
 #include <algorithm>
 #include <cmath>
 
+inline constexpr float kFrontDistance = 1.18f; // a Quad, 1 unit high, fills the view: 0.5 / tan(field of view / 2)
+
 struct OrbitCamera {
     float yaw = 0.7f, pitch = 0.6f, distance = 30;
 

@@ -1,0 +1,270 @@
+\bookchapter{ch10}{Vectors, and the first step into space}
+
+It is time to leave the flat canvas. The third dimension needs one new tool, the vector, and three operations on it: normalize, dot and cross. With these you can answer every question that a lit surface asks: which way does it face, where is the lamp, where am I looking from? This chapter explains them slowly. Everything after it builds on them.
+
+\section{Arrows}
+
+A \term{vector} is an arrow: it has a direction and a length, but no fixed place. In a shader it is a \code{float3} with the components $x$ (right), $y$ (up) and $z$ (towards you). The same type also stores \emph{positions}. It helps to keep the two apart in your mind:
+
+\begin{center}\small
+\begin{tabular}{lll}
+\toprule
+position $-$ position & = arrow & the way from the second to the first\\
+position $+$ arrow & = position & walk along the arrow\\
+arrow $+$ arrow & = arrow & walk one, then the other\\
+number $\cdot$ arrow & = arrow & same direction, another length\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The first line is the most useful one. \textbf{``From here to there'' is always \emph{there minus here}.} The arrow from a surface point to a lamp is \code{lamp - point}.
+
+\begin{maths}{length and direction}
+By using Pythagoras twice, the length of $\vv v=(x,y,z)$ is $|\vv v|=\sqrt{x^2+y^2+z^2}$. In code it is \code{length(v)}.
+
+Often only the direction matters. Divide by the length and you get an arrow with length 1, a \term{unit vector}: $\hatv v=\vv v/|\vv v|$. In code: \code{normalize(v)}. The arrow $(0,0,0)$ has no direction. To normalize it is a division by zero, which gives garbage.
+\end{maths}
+
+\section{The dot product}
+
+\begin{maths}{two definitions of one number}
+The \term{dot product} multiplies matching components and adds up:
+\[ \vv a\cdot\vv b=a_xb_x+a_yb_y+a_zb_z. \]
+The surprise is that it also has a geometric meaning. With $\theta$ as the angle between the arrows,
+\[ \vv a\cdot\vv b=|\vv a|\,|\vv b|\cos\theta. \]
+\textbf{Why?} The arrows $\vv a$ and $\vv b$ are two sides of a triangle, the third is $\vv a-\vv b$. The law of cosines from school says $|\vv a-\vv b|^2=|\vv a|^2+|\vv b|^2-2|\vv a||\vv b|\cos\theta$. Now multiply out the left side with components: $(a_x-b_x)^2+\dots=|\vv a|^2+|\vv b|^2-2(a_xb_x+a_yb_y+a_zb_z)$. Compare the two, and you have it.
+\end{maths}
+
+For unit vectors, the dot product simply \emph{is} the cosine of the angle. It tells how much two directions agree:
+
+\begin{diagram}{The dot product of two unit vectors. It is also the length of the shadow that one casts on the other.}
+\begin{tikzpicture}[scale=1.25]
+  \foreach \x/\ang/\txt in {0/0/{$1$: same direction},3/45/{$0.71$},5.6/90/{$0$: right angle},8.4/180/{$-1$: opposite}} {
+    \begin{scope}[xshift=\x cm]
+      \draw[vec,accent] (0,0)--(1,0); \draw[vec,warm] (0,0.03)--({\ang}:1) ;
+      \node[below,font=\small] at (0.3,-0.25) {\txt};
+    \end{scope}}
+  \draw[dashed] (3.707,0.707)--(3.707,0); \draw[leaf,line width=2pt] (3,-0.06)--(3.707,-0.06);
+\end{tikzpicture}
+\end{diagram}
+
+What is it good for?
+
+\begin{itemize}
+  \item \code{dot(normal, light)}: how directly light hits a surface.
+  \item \code{dot(normal, view)}: do we look at the surface straight on (1) or along it (0)?
+  \item \code{dot(p, direction)}: how far does $p$ lie along a direction?
+  \item \code{dot(v, v)}: the square of the length, without a square root.
+\end{itemize}
+
+\section{The cross product}
+
+The \term{cross product} takes two arrows and returns a third that is perpendicular to both.
+
+\begin{maths}{cross product}
+\[ \vv a\times\vv b=(a_yb_z-a_zb_y,\;\;a_zb_x-a_xb_z,\;\;a_xb_y-a_yb_x),\qquad |\vv a\times\vv b|=|\vv a||\vv b|\sin\theta. \]
+\textbf{Check} that it is perpendicular to $\vv a$: the dot product $a_x(a_yb_z-a_zb_y)+a_y(a_zb_x-a_xb_z)+a_z(a_xb_y-a_yb_x)$ has six terms that cancel in pairs, so it is 0. The order matters: $\vv b\times\vv a=-\vv a\times\vv b$. In a right-handed system, as in Shady, point the index finger of your right hand along $\vv a$ and the middle finger along $\vv b$. Your thumb shows $\vv a\times\vv b$.
+\end{maths}
+
+We use it to build directions from other directions. Two arrows in a surface give the direction in which the surface faces.
+
+\section{Normals}
+
+The direction in which a surface faces is called its \term{normal}: a unit vector that sticks out of it like a pin from a cushion. On a table it points up. On a ball it points away from the center.
+
+\tutorial{A ball that is not there}{a shaded ball on the flat canvas, from a formula for its normal.}
+
+\step{The height of a ball}
+A ball with radius 1 around the origin consists of the points with $x^2+y^2+z^2=1$. For a pixel at $(x,y)$ we solve for the height: $z=\sqrt{1-x^2-y^2}$. If the number under the root is negative, the pixel is beside the ball.
+
+%! fake1 from=canvas
+\begin{slang}[unbreakable]{The normal of a ball, shown as a color}
+float2 Centered(float2 uv)
+{
+    return float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 p = Centered(s.uv) * 1.15;
+    float inside = 1.0 - dot(p, p);
+    float3 color = float3(0.03, 0.04, 0.06);
+    if (inside > 0.0)
+    {
+        float3 normal = float3(p.x, p.y, sqrt(inside));
+        color = normal * 0.5 + 0.5;
+    }
+    return float4(color, 1.0);
+}
+\end{slang}
+
+For a ball around the origin with radius 1, the point on the surface \emph{is} the normal: the direction from the center to the point, with length 1. The components of a normal go from $-1$ to $1$, so we show them as \code{normal * 0.5 + 0.5}. Red means right, green up, blue towards us. Remember these colors. Pale blue is ``facing you''.
+
+\step{Light it}
+Now a single dot product turns the disc into a ball. The agreement between the normal and the direction to the light is the brightness.
+
+%! fake2 from=fake1 time=1
+\begin{slang}[unbreakable]{One dot product}
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 p = Centered(s.uv) * 1.15;
+    float inside = 1.0 - dot(p, p);
+    float3 color = float3(0.03, 0.04, 0.06);
+    if (inside > 0.0)
+    {
+        float3 normal = float3(p.x, p.y, sqrt(inside));
+        float3 light = normalize(float3(cos(time), 0.6, sin(time)));
+        float brightness = saturate(dot(normal, light));
+        color = float3(1.0, 0.55, 0.2) * brightness;
+    }
+    return float4(color, 1.0);
+}
+\end{slang}
+
+The light circles around the ball. Behind it, the dot product is negative, and \code{saturate} makes that black: a light cannot remove light.
+
+\step{Wrap a pattern around it}
+A flat picture on a ball looks glued on. For a real globe we need longitude and latitude. The latitude is the angle to the equator. Its sine is $y$, so it is $\arcsin y$. The longitude is the angle of $(x,z)$, seen from above. Add time to it and the ball spins.
+
+%! fake3 from=fake2 time=3.6
+\begin{slang}{A spinning beach ball}
+float AngleOf(float2 p)
+{
+    float angle = acos(clamp(p.x / max(length(p), 0.000001), -1.0, 1.0));
+    return p.y < 0.0 ? -angle : angle;
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float2 p = Centered(s.uv) * 1.15;
+    float inside = 1.0 - dot(p, p);
+    float3 color = lerp(float3(0.85, 0.7, 0.45), float3(0.3, 0.65, 0.85), smoothstep(-0.3, -0.25, p.y));
+    if (inside > 0.0)
+    {
+        float3 normal = float3(p.x, p.y, sqrt(inside));
+        // tilt
+        float3 q = float3(normal.x, normal.y * 0.9 + normal.z * 0.436, normal.z * 0.9 - normal.y * 0.436);
+        float longitude = AngleOf(q.xz) / 6.2832 + time * 0.1;
+        float latitude = asin(clamp(q.y, -1.0, 1.0)) / 3.1416;                 // -0.5 to 0.5
+
+        float slice = floor(frac(longitude) * 6.0);
+        float3 paint = float3(0.95, 0.95, 0.92);
+        if (slice == 0.0) paint = float3(0.85, 0.06, 0.05);
+        if (slice == 2.0) paint = float3(0.95, 0.65, 0.02);
+        if (slice == 4.0) paint = float3(0.02, 0.2, 0.65);
+        if (abs(latitude) > 0.44) paint = float3(0.95, 0.95, 0.92);
+
+        float sun = saturate(dot(normal, normalize(float3(0.5, 0.7, 0.5))));
+        color = paint * (0.2 + 0.8 * sun);
+        color += pow(saturate(dot(normal, normalize(float3(0.3, 0.45, 0.85)))), 60.0) * 0.5;
+    }
+    return float4(color, 1.0);
+}
+\end{slang}
+\shots[0.3]{fake1,fake2,fake3}{A normal as a color, lit by a dot product, and with a pattern on it.}
+
+The line that makes \code{q} is the rotation from \cref{ch06}, applied to $y$ and $z$: turning around the $x$ axis leaves $x$ alone.
+
+\section{Real objects}
+
+Calculating a ball in the fragment shader was good practice. (In \cref{ch26} it becomes a method.) Usually, though, the shapes come from triangles, and the normal of each corner is stored with the mesh. Shady hands it to you.
+
+\step{Change the mesh}
+Create a new project from the \ui{Blank} template, or open the shader \code{ball} in \code{projects/start}. In the \ui{Scene} section choose the mesh \ui{Sphere}. Drag in the viewport to look around it.
+
+The surface \code{s} now contains more useful things:
+
+\begin{center}\small
+\begin{tabularx}{\linewidth}{lX}
+\toprule
+\code{s.position} & Where this point is in the world\\
+\code{s.objectPosition} & Where it is on the object, no matter where the object stands\\
+\code{s.normal} & In which direction the surface faces\\
+\code{s.view} & The direction from this point to the camera, a unit vector\\
+\code{s.uv} & The UV coordinates that the mesh carries\\
+\code{s.albedo} & The color of the paint: tint, \code{_BaseColor} and texture\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+%! normals from=ball
+\begin{slang}[unbreakable]{Normals of a mesh}
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float3 normal = normalize(s.normal);
+    return float4(normal * 0.5 + 0.5, 1.0);
+}
+\end{slang}
+
+%! facing from=normals
+\begin{slang}[unbreakable]{How much does the surface face us?}
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float facing = saturate(dot(normalize(s.normal), s.view));
+    return float4(facing, facing, facing, 1.0);
+}
+\end{slang}
+
+%! objpos from=normals mesh=Cube cam=0.7,0.4,2.2
+\begin{slang}[unbreakable]{The position on the object}
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    return float4(s.objectPosition + 0.5, 1.0);
+}
+\end{slang}
+%= normals_cube from=normals mesh=Cube cam=0.7,0.4,2.2
+\shots[0.235]{normals,normals_cube,facing,objpos}{Normals of a ball and a cube, \code{dot(normal, view)}, and the position on a cube.}
+
+\begin{pitfall}[Normalize it again]
+The GPU blends the normals of the three corners for every pixel in between. The average of two unit vectors is a little shorter than 1. So start with \code{normalize(s.normal)}.
+\end{pitfall}
+
+Built-in meshes are 1 unit large, and centered. So \code{s.objectPosition} goes from $-0.5$ to $0.5$, and you can use it in place of \code{s.uv} to paint \emph{through} an object, as if it was carved from a block:
+
+%! carved from=normals mesh=Cube cam=0.7,0.4,2.2
+\begin{slang}{Carved from striped stone}
+float HashOf3(float3 p)
+{
+    float3 q = frac(p * float3(0.3183, 0.3679, 0.4142) + float3(0.11, 0.37, 0.71)) * 17.0;
+    return frac(q.x * q.y * q.z * (q.x + q.y + q.z));
+}
+
+float NoiseAt3(float3 p)
+{
+    float3 cell = floor(p);
+    float3 f = p - cell;
+    f = f * f * (3.0 - 2.0 * f);
+    float2 o = float2(0.0, 1.0);
+    float front = lerp(lerp(HashOf3(cell), HashOf3(cell + o.yxx), f.x), lerp(HashOf3(cell + o.xyx), HashOf3(cell + o.yyx), f.x), f.y);
+    float back = lerp(lerp(HashOf3(cell + o.xxy), HashOf3(cell + o.yxy), f.x), lerp(HashOf3(cell + o.xyy), HashOf3(cell + o.yyy), f.x), f.y);
+    return lerp(front, back, f.z);
+}
+
+float4 ShadeFragment(ShadySurface s, float time)
+{
+    float3 p = s.objectPosition;
+    float layer = p.y * 9.0 + p.x * 2.0 + 1.5 * NoiseAt3(p * 4.0) + 0.4 * NoiseAt3(p * 16.0);
+    float3 stone = lerp(float3(0.55, 0.3, 0.18), float3(0.85, 0.7, 0.52), smoothstep(0.2, 0.8, abs(frac(layer) * 2.0 - 1.0)));
+    stone *= 0.85 + 0.3 * NoiseAt3(p * 60.0);
+    float sun = saturate(dot(normalize(s.normal), normalize(float3(0.4, 0.8, 0.5))));
+    return float4(stone * (0.3 + 0.7 * sun), 1.0);
+}
+\end{slang}
+\shot[0.42]{carved}{The layers continue around the corners, since the pattern fills space, not a surface.}
+
+\begin{recap}
+  \item From here to there: there minus here. \code{normalize} keeps only the direction.
+  \item The dot product of unit vectors is the cosine of the angle between them: 1 agree, 0 perpendicular, $-1$ opposite.
+  \item The cross product is perpendicular to both of its inputs.
+  \item The normal says which way a surface faces. Show it as \code{normal * 0.5 + 0.5}.
+  \item \code{s.objectPosition} lets you paint through a solid object.
+\end{recap}
+
+\begin{exercises}
+  \item Without a computer: what is $(1,2,3)\cdot(3,0,-1)$? What does the result say about the two arrows?
+  \item Color a ball red where it faces up, and blue where it faces down, with a sharp edge between.
+  \item Turn the fake ball into the moon: craters from cell noise (\cref{ch08}), and phases by moving the light.
+  \item Put a small ball into orbit around the fake one, so that it passes both in front and behind.
+  \item Paint a white cap onto the ball that always faces the camera. Then one that always faces north-east.
+  \item Carve the cube out of wood: rings around the $y$ axis of \code{s.objectPosition}.
+\end{exercises}

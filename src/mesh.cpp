@@ -50,7 +50,7 @@ Mesh makeSphere(int subdivision) {
             const float n[3] = {std::sin(theta) * std::cos(phi), std::cos(theta),
                                 std::sin(theta) * std::sin(phi)};
             mesh.vertices.push_back(
-                {{n[0] * 0.5f, n[1] * 0.5f, n[2] * 0.5f}, {n[0], n[1], n[2]}, {s, t}});
+                {{n[0] * 0.5f, n[1] * 0.5f, n[2] * 0.5f}, {n[0], n[1], n[2]}, {1 - s, t}}); // u grows to the right, seen from outside
         }
     for (uint32_t y = 0; y < rings; ++y)
         for (uint32_t x = 0; x < segments; ++x) {
